@@ -999,7 +999,10 @@ internal fun MainActivity.maybeLoadMoreVodGrid(recycler: androidx.recyclerview.w
         } else {
             vodGridOffset += page.size
             vodGridItems.addAll(page)
-            adapter.replaceAll(vodGridItems.toList())
+            // This is an append, not a category replacement: keep the visible cards bound
+            // while ListAdapter inserts only the new page. replaceAll clears and re-inserts
+            // the entire grid here, reloading posters and making D-pad browsing feel jumpy.
+            adapter.submitList(vodGridItems.toList())
         }
         vodGridLoading = false
     }
