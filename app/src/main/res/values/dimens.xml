@@ -168,13 +168,13 @@
     <dimen name="tab_padding_compact_vertical">3dp</dimen>
     <dimen name="tab_label_compact_gap">1dp</dimen>
     <dimen name="tab_label_gap">8dp</dimen>
-    <dimen name="poster_title_text">10sp</dimen>
+    <dimen name="poster_title_text">11sp</dimen>
     <!-- Floor for the auto-sized poster/EPG titles. A hard 8sp meant any title that wrapped
          to three or four lines shrank to unreadable at TV viewing distance; keeping the floor
          close to the ceiling costs an ellipsis on the longest titles instead. -->
-    <dimen name="poster_title_text_min">9sp</dimen>
+    <dimen name="poster_title_text_min">10sp</dimen>
     <dimen name="poster_title_outline_width">0.7dp</dimen>
-    <dimen name="poster_badge_text">8sp</dimen>
+    <dimen name="poster_badge_text">9sp</dimen>
     <dimen name="poster_image_height">126dp</dimen>
     <!-- Horizontal shelf rows (Home/Series/Films). Artwork is 2:3 and now fills the card:
          the image is the full 86dp card width, and its height is the old 110dp image plus

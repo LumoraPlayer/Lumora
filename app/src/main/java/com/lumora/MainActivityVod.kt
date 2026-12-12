@@ -15,6 +15,8 @@ import com.lumora.model.CategoryFilter
 import com.lumora.model.Channel
 import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
+import com.lumora.util.cleanVodTitle
+import com.lumora.util.normalizeTitleForGrouping
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,6 +30,22 @@ import kotlinx.coroutines.withContext
 /** Cards fetched per grid page. A page is one query; the grid asks for the next as it
  *  scrolls (see maybeLoadMoreVodGrid). */
 internal const val VOD_GRID_PAGE = 120
+
+/** Remaining items at which the next grid page is requested. Eight was under two rows at
+ *  five-across: a fast D-pad run outran the database page + poster decode and hit a stall
+ *  at the bottom edge. Thirty keeps roughly a page of runway without holding the whole
+ *  catalogue resident. */
+private const val VOD_GRID_PREFETCH_ITEMS = 30
+
+/** Card identity for grid de-duplication: normalized title plus year, so provider copies
+ *  of one film/show collapse to a single card (versions stay on the detail page) while
+ *  same-title remakes from different years remain distinct. */
+internal fun vodGridDisplayKey(channel: Channel): String {
+    val title = normalizeTitleForGrouping(cleanVodTitle(channel.name)).ifBlank { channel.id }
+    val year = channel.year?.filter { it.isDigit() }?.take(4).orEmpty()
+        .ifEmpty { channel.releaseDate.orEmpty().take(4).takeIf { it.all(Char::isDigit) }.orEmpty() }
+    return "$title|$year"
+}
 
 /** Recomputes the resume bars' source map, optionally rebinding the VOD panes.
  *
@@ -699,6 +717,11 @@ private suspend fun MainActivity.buildVodShelves(
  * [matchIds] are provider category keys (a leaf, a merged parent or a genre bucket);
  * [sourceIds] are explicit item ids (anime and own-library rows, which have no category
  * key). [all] is the Newest row, ordered by release date.
+ *
+ * Returns the profile-filtered page plus the next *raw* database offset. The two differ
+ * whenever the profile filter drops rows: advancing by the filtered size re-read the tail
+ * of the previous raw page next time (visible as duplicate cards), so the loop keeps
+ * paging raw rows until [limit] visible cards are collected or the raw page runs short.
  */
 internal suspend fun MainActivity.vodGridPage(
     type: MediaType,
@@ -707,19 +730,31 @@ internal suspend fun MainActivity.vodGridPage(
     all: Boolean,
     offset: Int,
     limit: Int = VOD_GRID_PAGE
-): List<Channel> {
+): Pair<List<Channel>, Int> {
     val repo = CatalogRepository.get(this)
     val englishOnly = vodEnglishOnly()
     val hideAdult = vodHideAdult()
     val profile = com.lumora.data.ProfileStore.activeProfileIfEnabled(prefs)
-    return when {
-        matchIds != null && matchIds.isNotEmpty() ->
-            repo.vodPage(type, matchIds, englishOnly, hideAdult, offset, limit)
-        sourceIds != null && sourceIds.isNotEmpty() ->
-            repo.vodPageBySourceIds(type, sourceIds, englishOnly, hideAdult, offset, limit)
-        all -> repo.vodPage(type, null, englishOnly, hideAdult, offset, limit)
-        else -> emptyList()
-    }.filter { com.lumora.data.ProfileStore.allowsChannel(profile, it) }
+    val out = ArrayList<Channel>()
+    var rawOffset = offset
+    while (out.size < limit) {
+        val want = limit - out.size
+        val raw = when {
+            matchIds != null && matchIds.isNotEmpty() ->
+                repo.vodPage(type, matchIds, englishOnly, hideAdult, rawOffset, want)
+            sourceIds != null && sourceIds.isNotEmpty() ->
+                repo.vodPageBySourceIds(type, sourceIds, englishOnly, hideAdult, rawOffset, want)
+            all -> repo.vodPage(type, null, englishOnly, hideAdult, rawOffset, want)
+            else -> emptyList()
+        }
+        if (raw.isEmpty()) break
+        rawOffset += raw.size
+        for (channel in raw) {
+            if (com.lumora.data.ProfileStore.allowsChannel(profile, channel)) out.add(channel)
+        }
+        if (raw.size < want) break
+    }
+    return out to rawOffset
 }
 
 internal suspend fun MainActivity.vodGridCount(    type: MediaType,
@@ -923,9 +958,9 @@ private suspend fun MainActivity.openVodGrid(
         emptyList()
     }
     val total = vodGridCount(type, matchIds, sourceIds, all)
-    val page = vodGridPage(type, matchIds, sourceIds, all, 0)
+    val (page, nextOffset) = vodGridPage(type, matchIds, sourceIds, all, 0)
     rememberVodVersions(type, page)
-    val first = page + animeExtras
+    val first = (page + animeExtras).distinctBy(::vodGridDisplayKey)
     if (generation != categoryFilterGeneration) return
 
     vodGridType = type
@@ -934,7 +969,7 @@ private suspend fun MainActivity.openVodGrid(
     vodGridAll = all
     vodGridTotal = total
     vodGridItems = first.toMutableList()
-    vodGridOffset = page.size
+    vodGridOffset = nextOffset
     vodGridLoading = false
 
     if (first.isEmpty()) {
@@ -986,7 +1021,7 @@ internal fun MainActivity.maybeLoadMoreVodGrid(recycler: androidx.recyclerview.w
     val generation = categoryFilterGeneration
     val startOffset = vodGridOffset
     scope.launch {
-        val page = vodGridPage(type, vodGridMatchIds, vodGridSourceIds, vodGridAll, vodGridOffset)
+        val (page, nextOffset) = vodGridPage(type, vodGridMatchIds, vodGridSourceIds, vodGridAll, vodGridOffset)
         // A newer category switch (or a second pager) owns the grid now; its result is the
         // one on screen, so drop this page rather than appending it to a reset list.
         if (generation != categoryFilterGeneration || vodGridType != type || vodGridOffset != startOffset) {
@@ -994,15 +1029,23 @@ internal fun MainActivity.maybeLoadMoreVodGrid(recycler: androidx.recyclerview.w
             return@launch
         }
         rememberVodVersions(type, page)
-        if (page.isEmpty()) {
+        if (nextOffset == startOffset) {
+            // No raw rows were consumed: the catalogue really is exhausted.
             vodGridOffset = vodGridTotal
         } else {
-            vodGridOffset += page.size
-            vodGridItems.addAll(page)
-            // This is an append, not a category replacement: keep the visible cards bound
-            // while ListAdapter inserts only the new page. replaceAll clears and re-inserts
-            // the entire grid here, reloading posters and making D-pad browsing feel jumpy.
-            adapter.submitList(vodGridItems.toList())
+            vodGridOffset = nextOffset
+            // One card per title+year in the grid: provider copies collapse here (their
+            // versions remain on the detail page), and a raw page that overlapped the
+            // previous one after profile filtering cannot resurrect a duplicate card.
+            val seen = vodGridItems.mapTo(HashSet(), ::vodGridDisplayKey)
+            val fresh = page.filter { seen.add(vodGridDisplayKey(it)) }
+            if (fresh.isNotEmpty()) {
+                vodGridItems.addAll(fresh)
+                // This is an append, not a category replacement: keep the visible cards bound
+                // while ListAdapter inserts only the new page. replaceAll clears and re-inserts
+                // the entire grid here, reloading posters and making D-pad browsing feel jumpy.
+                adapter.submitList(vodGridItems.toList())
+            }
         }
         vodGridLoading = false
     }
@@ -1020,7 +1063,7 @@ internal fun MainActivity.setupVodGridPaging() {
             val layoutManager = recyclerView.layoutManager
                 as? androidx.recyclerview.widget.GridLayoutManager ?: return
             val count = recyclerView.adapter?.itemCount ?: return
-            if (layoutManager.findLastVisibleItemPosition() >= count - 8) {
+            if (layoutManager.findLastVisibleItemPosition() >= count - VOD_GRID_PREFETCH_ITEMS) {
                 maybeLoadMoreVodGrid(recyclerView)
             }
         }

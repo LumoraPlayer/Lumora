@@ -18,8 +18,10 @@ import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.lumora.MainActivity
 import com.lumora.R
 import com.lumora.cache.EpgListCache
+import com.lumora.updatePreviewProgramInfo
 import com.lumora.model.Channel
 import com.lumora.parser.XtreamClient
 import com.lumora.util.PosterLoader
@@ -516,6 +518,7 @@ class LiveGuideAdapter(
                             val fresh = EpgListCache.get(channel.id)
                             if (fresh != null) {
                                 renderPrograms(channel, fresh)
+                                refreshPreviewIfTarget(channel)
                                 return@launch
                             }
                             if (EpgListCache.isFailed(channel.id)) {
@@ -523,6 +526,7 @@ class LiveGuideAdapter(
                                 // is now running, so do not claim the channel and hammer the
                                 // provider immediately.
                                 renderPrograms(channel, EpgListCache.peek(channel.id))
+                                refreshPreviewIfTarget(channel)
                                 return@launch
                             }
                             if (EpgListCache.markInFlight(channel.id)) {
@@ -569,6 +573,7 @@ class LiveGuideAdapter(
                                 if (current === channel) {
                                     renderPrograms(channel, programs ?: EpgListCache.peek(channel.id))
                                 }
+                                refreshPreviewIfTarget(channel)
                                 return@launch
                             }
                             // Another row's fetch for this same id is in flight - poll until it
@@ -582,8 +587,19 @@ class LiveGuideAdapter(
                         if (current === channel) {
                             renderPrograms(channel, EpgListCache.peek(channel.id))
                         }
+                        refreshPreviewIfTarget(channel)
                     }
                 }
+            }
+        }
+
+        /** The preview header reads the same cache this row just filled: refresh it now
+         *  (not at the next minute tick) when this fetch was for the previewed channel,
+         *  so its "Loading..."/now line matches the row the moment the guide lands. */
+        private fun refreshPreviewIfTarget(channel: Channel) {
+            val activity = itemView.context as? MainActivity ?: return
+            if (activity.previewTargetChannel?.id == channel.id) {
+                activity.updatePreviewProgramInfo(channel)
             }
         }
 

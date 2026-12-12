@@ -159,6 +159,11 @@ object EpgListCache {
         }
     }
 
+    /** True while a guide fetch for this channel is actually running. The preview header
+     *  uses it to tell "fetch pending" from "nobody has asked yet" (its row may not even
+     *  be in the current category filter, in which case no fetch ever starts). */
+    fun isInFlight(channelId: String): Boolean = synchronized(inFlight) { channelId in inFlight }
+
     /** Releases an in-flight claim without caching a result - for fetches that were
      *  cancelled mid-request, so the channel stays fetchable instead of stuck. */
     fun clearInFlight(channelId: String) {

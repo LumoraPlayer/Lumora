@@ -288,7 +288,7 @@ class SearchResultsAdapter(
             val url = channel.posterUrl ?: channel.logoUrl
             // Placeholder before the async fetch: a loading tile isn't blank, and a failed
             // fetch keeps it instead of leaving an empty cell forever.
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
+            posterImage.setImageDrawable(null)
             if (url.isNullOrBlank()) return
             PosterLoader.getCached(url)?.let { posterImage.setImageBitmap(it); return }
             imageJob = scope.launch {
@@ -335,7 +335,7 @@ class SearchResultsAdapter(
             val url = result.channel.posterUrl ?: result.channel.logoUrl
             // Placeholder before the async fetch: a loading tile isn't blank, and a failed
             // fetch keeps it instead of leaving an empty cell forever.
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
+            posterImage.setImageDrawable(null)
             if (url.isNullOrBlank()) return
             PosterLoader.getCached(url)?.let { posterImage.setImageBitmap(it); return }
             imageJob = scope.launch {
@@ -393,7 +393,7 @@ class SearchResultsAdapter(
                 metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
             }
             val url = person.profileUrl
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
+            posterImage.setImageDrawable(null)
             if (url.isNullOrBlank()) return
             PosterLoader.getCached(url)?.let { posterImage.setImageBitmap(it); return }
             imageJob = scope.launch {

@@ -973,9 +973,12 @@ internal fun MainActivity.loadPreview(channel: Channel) {
 
 /**
  * Fills the preview card's "Now: …" line and its progress bar from the guide the focused
- * row already has cached. No fetch: the preview is a glance at the channel, and the guide
- * is the authority for what is airing. A channel with no EPG hides both rather than
- * showing an empty bar.
+ * row already has cached. No fetch here: the preview is a glance at the channel, and the
+ * guide row's own fetch is the authority for what is airing. While that fetch is actually
+ * in flight the line reads as loading instead of
+ * settling on "no information" for a guide that simply has not landed yet; the guide
+ * adapter refreshes this preview the moment its fetch completes (see
+ * LiveGuideAdapter.refreshPreviewIfTarget), and the minute tick re-reads it meanwhile.
  */
 internal fun MainActivity.updatePreviewProgramInfo(channel: Channel) {
     val programs = channel.id.takeIf { it.isNotBlank() }?.let { EpgListCache.peek(it) }
@@ -986,7 +989,11 @@ internal fun MainActivity.updatePreviewProgramInfo(channel: Channel) {
         ?.minByOrNull { it.startTimestamp }
 
     if (current == null) {
-        binding.previewProgramNow.text = getString(R.string.live_preview_no_info)
+        val guidePending = channel.id.isNotBlank() &&
+            programs == null && EpgListCache.isInFlight(channel.id)
+        binding.previewProgramNow.text = getString(
+            if (guidePending) R.string.loading else R.string.live_preview_no_info
+        )
         binding.previewProgramNow.visibility = View.VISIBLE
         binding.previewProgramProgress.visibility = View.GONE
         binding.previewProgramDescription.visibility = View.GONE

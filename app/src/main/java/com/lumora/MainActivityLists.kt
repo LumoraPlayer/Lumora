@@ -450,21 +450,21 @@ internal fun MainActivity.selectTab(index: Int) {
         }
     }
     expandedGroupKeys.clear()
-    // Nothing from the outgoing tab stays on screen while the new one builds. The
-    // sidebar and the content pane were both left up until submitCategories() replaced
-    // them, so switching tabs showed the previous tab's categories - and, for a moment,
-    // its posters - under the new tab's highlight. Both come back below, populated.
-    applySidebarVisibility(tabWantsSidebar = false)
-    binding.contentRow.visibility = View.GONE
-    // Raise the loading indicator synchronously, in the same frame as the tab-bar
-    // highlight, BEFORE the coroutine below does any work: the films/series derive
-    // join can take seconds on a large catalog, and the category build is also
-    // seconds - without this the user stares at a blank pane with no feedback for
-    // the whole join window. applyStatus() lets it through because contentRow is now
-    // GONE (the status row shares that same slot, and seriesContent/filmsContent/
-    // liveRow are not part of its slotTaken set). It is cleared only at the bottom
-    // of the coroutine, once the tab's content has actually landed.
-    setStatus(getString(R.string.loading), visible = true)
+    // Preserve the current frame while the incoming tab builds. Blanking to the spinner
+    // on every switch made even warm, cached tabs feel like a reload (on this device the
+    // category build is tens of ms). The panes already swapped above, so what stays up is
+    // the incoming tab's last rendered content - or the outgoing rail - until the new rows
+    // land. A slow build still gets feedback: after a short grace the delayed runnable
+    // below swaps to the spinner (applyStatus lets it through only once contentRow is
+    // GONE, since the status row shares that slot).
+    var transitionDone = false
+    val showDelayedLoading = Runnable {
+        if (!transitionDone && activeTab == index) {
+            binding.contentRow.visibility = View.GONE
+            setStatus(getString(R.string.loading), visible = true)
+        }
+    }
+    mainHandler.postDelayed(showDelayedLoading, 250L)
     scope.launch {
         // A tab switch away from Live must not race the films/series derive: categories
         // for the Films/Series tabs read filmList/seriesList, so wait until this tab's rows
@@ -546,9 +546,15 @@ internal fun MainActivity.selectTab(index: Int) {
         // dropped this tab's sidebar on top of whatever the user had moved to - most
         // visibly Discover, which has no sidebar of its own to overwrite it.
         if (activeTab != index || showingHome || showingDiscover || showingDownloads || showingSports) {
+            transitionDone = true
+            mainHandler.removeCallbacks(showDelayedLoading)
             setStatus("", visible = false)
             return@launch
         }
+        // Content is about to swap in below: cancel the delayed spinner so a build that
+        // lands just past the grace window does not flash Loading over the fresh pane.
+        transitionDone = true
+        mainHandler.removeCallbacks(showDelayedLoading)
         if (index == 0) {
             // Land on the topmost row the user actually curated: the Favourites channel
             // row, else their highest pinned category, and only then fall back to a
@@ -587,6 +593,26 @@ internal fun MainActivity.selectTab(index: Int) {
         applyStatus()
         binding.contentRow.post { reportFirstContent(index) }
     }
+}
+
+/**
+ * RIGHT from a sidebar category row into the content pane. Framework focus search usually
+ * makes this hop, but it silently no-ops when the nearest poster has not been laid out yet,
+ * leaving the D-pad feeling dead on the rail. Ask the framework first (nearest focusable
+ * to the right of the row), then fall back to the content list's first item once laid out.
+ * Returns false when there is nothing to focus, so the key fallsthrough stays intact.
+ */
+internal fun MainActivity.focusContentFromCategory(source: View): Boolean {
+    val content: RecyclerView = when (activeTab) {
+        1 -> binding.seriesContent
+        2 -> binding.filmsContent
+        else -> binding.liveContent
+    }
+    if (!content.isShown || (content.adapter?.itemCount ?: 0) == 0) return false
+    val next = source.focusSearch(View.FOCUS_RIGHT)
+    if (next != null && next !== source && next.isShown && next.requestFocus()) return true
+    focusFirstItemWhenReady(content)
+    return true
 }
 
 // ── Lists ──────────────────────────────────────

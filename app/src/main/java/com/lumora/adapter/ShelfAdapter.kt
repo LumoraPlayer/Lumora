@@ -238,6 +238,7 @@ class ShelfAdapter(
             // title then reads as cut off (or vanishes) after scrolling away and back.
             // Keep the shelf's own top in view whenever a section poster takes focus.
             view.setOnFocusChangeListener { _, hasFocus ->
+                titleText.maxLines = if (hasFocus) 3 else 2
                 if (!hasFocus) return@setOnFocusChangeListener
                 val list = itemView.parent as? RecyclerView ?: return@setOnFocusChangeListener
                 val position = bindingAdapterPosition
@@ -259,7 +260,13 @@ class ShelfAdapter(
                 }
                 false
             }
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
+            // Live logos fit whole; VOD posters crop-fill (see PosterGridAdapter.bind).
+            posterImage.scaleType = if (channel.mediaType == MediaType.LIVE) {
+                ImageView.ScaleType.FIT_CENTER
+            } else {
+                ImageView.ScaleType.CENTER_CROP
+            }
+            posterImage.setImageDrawable(null)
             val url = channel.posterUrl ?: channel.logoUrl
             if (url.isNullOrBlank()) return
             PosterLoader.getCached(url)?.let {
@@ -393,6 +400,9 @@ private class ShelfPosterAdapter(
 
         init {
             watchedBadge.isSelected = true
+            itemView.setOnFocusChangeListener { _, hasFocus ->
+                titleText.maxLines = if (hasFocus) 3 else 2
+            }
             itemView.setOnClickListener { current?.let(onItemClick) }
             onItemLongClick?.let { handler ->
                 itemView.setOnLongClickListener { current?.let(handler); true }
@@ -444,10 +454,16 @@ private class ShelfPosterAdapter(
             watchedBadge.visibility =
                 if (isWatched?.invoke(channel) == true) View.VISIBLE else View.GONE
 
+            // Live logos fit whole; VOD posters crop-fill (see PosterGridAdapter.bind).
+            posterImage.scaleType = if (channel.mediaType == MediaType.LIVE) {
+                ImageView.ScaleType.FIT_CENTER
+            } else {
+                ImageView.ScaleType.CENTER_CROP
+            }
+            // Frame background shows while the debounced fetch is in flight, instead of
+            // flashing the launcher icon on every recycled holder.
+            posterImage.setImageDrawable(null)
             val url = channel.posterUrl ?: channel.logoUrl
-            // Placeholder before the async fetch: a loading tile isn't blank, and a failed
-            // fetch keeps it instead of leaving an empty cell forever.
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
             if (url.isNullOrBlank()) {
                 imageJob = null
                 return

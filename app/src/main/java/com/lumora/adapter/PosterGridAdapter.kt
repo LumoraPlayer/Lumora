@@ -139,6 +139,11 @@ class PosterGridAdapter(
         init {
             // The tick uses the episode-toggle's green selected circle.
             watchedBadge.isSelected = true
+            // The focused card is the one being read: give its title the extra line
+            // instead of truncating it the same way as every unfocused neighbour.
+            itemView.setOnFocusChangeListener { _, hasFocus ->
+                titleText.maxLines = if (hasFocus) 3 else 2
+            }
             itemView.setOnClickListener { current?.let(onItemClick) }
             onItemLongClick?.let { handler ->
                 itemView.setOnLongClickListener { current?.let(handler); true }
@@ -235,6 +240,13 @@ class PosterGridAdapter(
             }
             watchedBadge.visibility =
                 if (isWatched?.invoke(channel) == true) View.VISIBLE else View.GONE
+            // Live logos are wide marks, not posters: fit them whole inside the tile
+            // instead of center-cropping the edges off (search mixes live rows in).
+            posterImage.scaleType = if (channel.mediaType == MediaType.LIVE) {
+                ImageView.ScaleType.FIT_CENTER
+            } else {
+                ImageView.ScaleType.CENTER_CROP
+            }
 
             val custom = badgeFor?.invoke(channel)
             if (custom != null) {
@@ -255,9 +267,10 @@ class PosterGridAdapter(
             }
 
             val url = channel.posterUrl ?: channel.logoUrl
-            // Placeholder before the async fetch: a loading tile isn't blank, and a failed
-            // fetch keeps it instead of leaving an empty cell forever.
-            posterImage.setImageResource(R.drawable.ic_launcher_foreground)
+            // No artwork yet: show the tile's own rounded frame (the layout background)
+            // rather than flashing the launcher icon on every recycled holder while the
+            // debounced fetch is in flight.
+            posterImage.setImageDrawable(null)
             if (url.isNullOrBlank()) return
             PosterLoader.getCached(url)?.let { posterImage.setImageBitmap(it); return }
 

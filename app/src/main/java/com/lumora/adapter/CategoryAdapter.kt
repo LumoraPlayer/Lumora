@@ -45,6 +45,10 @@ class CategoryAdapter(
      *  Outside this RecyclerView, so unreachable via nextFocusUpId (see PosterGridAdapter). */
     var topRowFocusUpTargetId: Int = View.NO_ID
 
+    /** RIGHT from a rail row into the content pane, resolved by the Activity (which owns
+     *  the content lists). Null/false falls through to framework focus search. */
+    var onContentFocusRequest: ((View) -> Boolean)? = null
+
     /** The list this adapter is attached to, for the layout guard in [setSelected]. */
     private var attachedList: RecyclerView? = null
 
@@ -139,6 +143,7 @@ class CategoryAdapter(
                     }
                     keyCode == KeyEvent.KEYCODE_DPAD_UP -> moveUp()
                     keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> moveDown()
+                    keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> onContentFocusRequest?.invoke(itemView) == true
                     else -> false
                 }
             }

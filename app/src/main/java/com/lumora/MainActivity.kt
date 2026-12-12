@@ -1600,7 +1600,7 @@ class MainActivity : AppCompatActivity() {
             // hide is reachable too.
             if (activeTab == 0) togglePinCategory(category) else showCategoryContextMenu(category)
         }
-    )
+    ).apply { onContentFocusRequest = { source -> focusContentFromCategory(source) } }
     internal val downloadAdapter = DownloadAdapter(
         onClick = { record -> playDownload(record) },
         onDelete = { record -> deleteDownload(record) }
