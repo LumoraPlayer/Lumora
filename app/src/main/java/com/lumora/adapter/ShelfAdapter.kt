@@ -107,6 +107,9 @@ class ShelfAdapter(
 
         init {
             itemsList.layoutManager = LinearLayoutManager(itemView.context, LinearLayoutManager.HORIZONTAL, false)
+            // No change animations in the poster row: back-to-back submits (snapshot
+            // restore, then rebuild) could freeze them mid-flight, overlapping posters.
+            itemsList.itemAnimator = null
             itemsList.setRecycledViewPool(sharedPosterPool)
             itemsList.adapter = posterAdapter
             // Read live at key-press time, not set from bind(): a DiffUtil move can promote

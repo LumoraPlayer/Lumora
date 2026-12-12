@@ -3347,7 +3347,7 @@ class MainActivity : AppCompatActivity() {
      *  destructuring of same-typed lists is exactly how they get swapped by accident. */
     internal data class SyntheticCategoryRows(
         val result: CategoryBuildResult,
-        val newest: List<Channel>,
+        val newestCount: Int,
         val continueWatching: List<Channel>,
         val upNext: List<Channel>,
         val favouriteVod: List<Channel>

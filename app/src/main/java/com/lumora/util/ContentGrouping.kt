@@ -203,6 +203,15 @@ fun normalizeTitleForGrouping(name: String): String = normalizeTitleMemo.memoize
 fun extractLeadingTag(name: String): String? =
     leadingTagMatch(name)?.trimEnd('-', ' ')?.trim()
 
+/** First plausible 4-digit year on a channel (year field, else a leading yyyy release
+ *  date), or "" when neither states one. Card grouping keys are (title, year). */
+private fun yearTokenOf(channel: Channel): String {
+    val fromYear = channel.year?.filter { it.isDigit() }?.take(4).orEmpty()
+    if (fromYear.length == 4) return fromYear
+    val releaseYear = channel.releaseDate.orEmpty().take(4)
+    return if (releaseYear.length == 4 && releaseYear.all { it.isDigit() }) releaseYear else ""
+}
+
 /**
  * Groups movies that are really the same title reposted under different
  * source tags/qualities. Returns one representative Channel per group (for
@@ -217,7 +226,10 @@ fun groupDuplicateMovies(
     // normalized key so every extra copy of the same title skips the regex pipeline.
     val keyCache = HashMap<String, String>()
     for (channel in movies) {
-        val key = keyCache.getOrPut(channel.name) { normalizeTitleForGrouping(channel.name) }.ifBlank { channel.id }
+        val titleKey = keyCache.getOrPut(channel.name) { normalizeTitleForGrouping(channel.name) }.ifBlank { channel.id }
+        // Year is part of card identity (see the SQL GROUP BY groupId, yearSort): same-title
+        // remakes are distinct films and must not collapse into one representative here.
+        val key = "$titleKey|${yearTokenOf(channel)}"
         groups.getOrPut(key) { mutableListOf() }.add(channel)
     }
     val representatives = mutableListOf<Channel>()
@@ -663,6 +675,35 @@ fun cleanVodCategoryLabel(raw: String): String = vodCategoryLabelMemo.memoize(ra
         if (tag in VOD_LEADING_TAGS) s = s.substring(m.range.last + 1).trimStart() else break
     }
     WHITESPACE_REGEX.replace(s, " ").trim().ifBlank { raw.trim() }
+}
+
+/** Trailing quality/codec tokens stripped from sidebar child labels (see
+ *  [cleanCategoryChildLabel]). Hyphen compounds count when every part does. */
+private val CATEGORY_QUALITY_TOKENS = setOf(
+    "4k", "uhd", "fhd", "hd", "sd", "hdr", "sdr", "hevc", "h265", "h264", "av1",
+    "dolby", "vision", "atmos", "imax", "3840p", "2160p", "1080p", "720p", "480p", "360p",
+    "bluray", "web", "web-dl", "webdl", "raw", "vip"
+)
+
+/**
+ * Display label for a sidebar child row: trailing quality/codec tokens move from the
+ * name proper into a short suffix ("AMAZON SERIES 4K 3840P" -> "AMAZON SERIES · 4K 3840P")
+ * so the rail reads as categories, not encoding dumps. Tier rows stay separate rows —
+ * only their labels change. Never empties the name; a name that is all tokens is kept.
+ */
+fun cleanCategoryChildLabel(raw: String): String {
+    var words = deSuperscript(raw).split(WHITESPACE_REGEX).filter { it.isNotBlank() }
+    val suffix = mutableListOf<String>()
+    while (words.size > 1) {
+        val last = words.last()
+        val parts = last.lowercase().trimEnd('+', '-').split('-').filter { it.isNotBlank() }
+        val isQuality = parts.isNotEmpty() && parts.all { it in CATEGORY_QUALITY_TOKENS }
+        if (!isQuality) break
+        suffix.add(0, last)
+        words = words.dropLast(1)
+    }
+    val base = words.joinToString(" ")
+    return if (suffix.isEmpty() || base.isBlank()) raw else "$base · ${suffix.joinToString(" ")}"
 }
 
 // ── Locality (region) detection for Live TV ──────────────────────────────────

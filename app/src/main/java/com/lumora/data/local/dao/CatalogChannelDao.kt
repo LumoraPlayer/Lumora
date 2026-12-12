@@ -271,7 +271,7 @@ interface CatalogChannelDao {
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId " +
+            "GROUP BY groupId, yearSort " +
             "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
@@ -292,7 +292,7 @@ interface CatalogChannelDao {
             "AND filterKey IN (:filterKeys) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId " +
+            "GROUP BY groupId, yearSort " +
             "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
@@ -313,21 +313,22 @@ interface CatalogChannelDao {
     @Query(
         "SELECT *, MAX(rank) FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
-            "AND groupId > :afterGroupId " +
+            "AND (groupId > :afterGroupId OR (groupId = :afterGroupId AND yearSort > :afterYearSort)) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId ORDER BY groupId ASC LIMIT :limit"
+            "GROUP BY groupId, yearSort ORDER BY groupId ASC, yearSort ASC LIMIT :limit"
     )
     suspend fun vodScanPage(
         mediaType: String,
         englishOnly: Boolean,
         hideAdult: Boolean,
         afterGroupId: String,
+        afterYearSort: Int,
         limit: Int
     ): List<CatalogChannelEntity>
 
     @Query(
-        "SELECT COUNT(DISTINCT groupId) FROM catalog_channels " +
+        "SELECT COUNT(DISTINCT groupId || ':' || yearSort) FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0)"
@@ -335,7 +336,7 @@ interface CatalogChannelDao {
     suspend fun vodCardCount(mediaType: String, englishOnly: Boolean, hideAdult: Boolean): Int
 
     @Query(
-        "SELECT COUNT(DISTINCT groupId) FROM catalog_channels " +
+        "SELECT COUNT(DISTINCT groupId || ':' || yearSort) FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
             "AND filterKey IN (:filterKeys) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
@@ -349,7 +350,7 @@ interface CatalogChannelDao {
     ): Int
 
     @Query(
-        "SELECT DISTINCT groupId FROM catalog_channels " +
+        "SELECT DISTINCT (groupId || ':' || yearSort) AS groupId FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
             "AND filterKey IN (:filterKeys) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
@@ -363,7 +364,7 @@ interface CatalogChannelDao {
     ): List<String>
 
     @Query(
-        "SELECT filterKey, MAX(categoryName) AS categoryName, COUNT(DISTINCT groupId) AS count " +
+        "SELECT filterKey, MAX(categoryName) AS categoryName, COUNT(DISTINCT groupId || ':' || yearSort) AS count " +
             "FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 AND filterKey IS NOT NULL " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
@@ -382,9 +383,10 @@ interface CatalogChannelDao {
     @Query(
         "SELECT * FROM catalog_channels WHERE mediaType = :mediaType AND groupId = :groupId " +
             "AND rank > -1500000000 " +
+            "AND (:yearSort = -999 OR yearSort = :yearSort) " +
             "ORDER BY rank DESC, orderIndex ASC"
     )
-    suspend fun vodVersions(mediaType: String, groupId: String): List<CatalogChannelEntity>
+    suspend fun vodVersions(mediaType: String, groupId: String, yearSort: Int): List<CatalogChannelEntity>
 
     // MAX(rank) is what makes SQLite pick the representative row of each group, but the
     // entity has no field for it - keep it in the SQL and silence the cursor-mismatch warning.
@@ -395,7 +397,7 @@ interface CatalogChannelDao {
             "AND sourceId IN (:sourceIds) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId " +
+            "GROUP BY groupId, yearSort " +
             "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
@@ -409,7 +411,7 @@ interface CatalogChannelDao {
     ): List<CatalogChannelEntity>
 
     @Query(
-        "SELECT COUNT(DISTINCT groupId) FROM catalog_channels " +
+        "SELECT COUNT(DISTINCT groupId || ':' || yearSort) FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 AND sourceId IN (:sourceIds) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0)"
@@ -425,7 +427,7 @@ interface CatalogChannelDao {
      *  is too large for one statement: summing per-chunk counts would count a title that
      *  appears in two chunks twice. */
     @Query(
-        "SELECT DISTINCT groupId FROM catalog_channels " +
+        "SELECT DISTINCT (groupId || ':' || yearSort) AS groupId FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 AND sourceId IN (:sourceIds) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0)"

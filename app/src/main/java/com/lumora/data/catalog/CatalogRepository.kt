@@ -308,7 +308,7 @@ class CatalogRepository private constructor(
         val byGroup = LinkedHashMap<String, com.lumora.data.local.entity.CatalogChannelEntity>()
         for (chunk in filterKeys.chunked(SQL_VARIABLE_CHUNK)) {
             for (row in dao.vodPageInKeys(mediaType.name, chunk, englishOnly, hideAdult, fetch, 0)) {
-                val key = row.groupId ?: row.uid
+                val key = (row.groupId ?: row.uid) + "|" + row.yearSort
                 val previous = byGroup[key]
                 if (previous == null || row.rank > previous.rank) byGroup[key] = row
             }
@@ -365,7 +365,10 @@ class CatalogRepository private constructor(
     suspend fun vodVersions(channel: Channel): List<Channel> = withContext(Dispatchers.IO) {
         resident()?.let { return@withContext it.vodVersions(channel) }
         val group = CatalogMapping.groupIdOf(channel) ?: return@withContext listOf(channel)
-        dao.vodVersions(channel.mediaType.name, group)
+        // Cards split by (groupId, year), so versions must too: a 2019 remake's copies are
+        // not versions of the 2000 film. -999 (unknown year) falls back to the whole group.
+        val yearSort = CatalogMapping.yearSortOf(channel).takeIf { it > 0 } ?: -999
+        dao.vodVersions(channel.mediaType.name, group, yearSort)
             .map(CatalogMapping::toChannel)
             .ifEmpty { listOf(channel) }
     }
@@ -383,7 +386,9 @@ class CatalogRepository private constructor(
         for (chunk in groups.chunked(SQL_VARIABLE_CHUNK)) {
             for (row in dao.vodVersionsForGroups(mediaType.name, chunk)) {
                 val group = row.groupId ?: continue
-                out.getOrPut(group) { mutableListOf() }.add(CatalogMapping.toChannel(row))
+                // Split by year as well as title group (see vodVersions): each year's
+                // copies form their own version set, keyed by that subgroup's best copy.
+                out.getOrPut("$group|${row.yearSort}") { mutableListOf() }.add(CatalogMapping.toChannel(row))
             }
         }
         // Keyed by the group's best copy, the contract every version-chip/player lookup
@@ -455,7 +460,7 @@ class CatalogRepository private constructor(
             for (row in dao.vodPageBySourceIds(
                 mediaType.name, chunk, englishOnly, hideAdult, fetch, 0
             )) {
-                val key = row.groupId ?: row.uid
+                val key = (row.groupId ?: row.uid) + "|" + row.yearSort
                 val previous = byGroup[key]
                 if (previous == null || row.rank > previous.rank) byGroup[key] = row
             }
@@ -501,15 +506,16 @@ class CatalogRepository private constructor(
 
     private suspend fun forEachTitle(mediaType: MediaType, consumer: (Channel) -> Unit) {
         var after = ""
+        var afterYear = Int.MIN_VALUE
         while (true) {
             val page = dao.vodScanPage(
                 mediaType.name, englishOnly = false, hideAdult = false,
-                afterGroupId = after, limit = 1000
+                afterGroupId = after, afterYearSort = afterYear, limit = 1000
             )
             if (page.isEmpty()) break
             for (row in page) {
                 consumer(CatalogMapping.toChannel(row))
-                row.groupId?.let { after = it }
+                row.groupId?.let { after = it; afterYear = row.yearSort }
             }
             if (page.size < 1000) break
         }

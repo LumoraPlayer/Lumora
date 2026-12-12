@@ -359,6 +359,16 @@ internal fun MainActivity.persistVodSelectionPref() {
     prefs.edit().putString(vodLastRowKey(activeTab), selectedRowId.orEmpty()).apply()
 }
 
+/** Last Live TV sidebar row, persisted across restarts (the Live counterpart of
+ *  [persistVodSelectionPref]): without it every launch landed on the default bucket
+ *  instead of the category the viewer actually browses. */
+private const val PREF_LIVE_LAST_ROW = "live_last_row"
+
+internal fun MainActivity.persistLiveSelectionPref() {
+    if (activeTab != 0) return
+    prefs.edit().putString(PREF_LIVE_LAST_ROW, selectedRowId.orEmpty()).apply()
+}
+
 internal fun MainActivity.selectTab(index: Int) {
     // Capture the current Films/Series selection before anything is cleared. On a same-tab
     // press this also keeps the category the user is on instead of snapping back to shelves.
@@ -556,23 +566,36 @@ internal fun MainActivity.selectTab(index: Int) {
         transitionDone = true
         mainHandler.removeCallbacks(showDelayedLoading)
         if (index == 0) {
-            // Land on the topmost row the user actually curated: the Favourites channel
-            // row, else their highest pinned category, and only then fall back to a
-            // dynamic bucket (Sports etc). Pinned rows used to be skipped entirely
-            // whenever no channel was favourited, which dropped the user into Sports
-            // past the categories they'd deliberately pinned to the top.
-            val hasFavourites = com.lumora.cache.FavoritesStore.getFavoriteChannelIds(this@selectTab).isNotEmpty()
-            val target = categories.firstOrNull { it.id == FAVOURITES_CATEGORY_ID }?.takeIf { hasFavourites }
-                ?: categories.firstOrNull { it.pinned }
-                // Never auto-land on Adult - see the same guard in classifyAndShow.
-                ?: categories.firstOrNull {
-                    it.id?.startsWith(DYNAMIC_BUCKET_ID_PREFIX) == true && it.name != ADULT_BUCKET_LABEL
+            // The viewer's own last Live row wins when it still exists (persisted in
+            // onCategorySelected, like the VOD tabs): relaunching should reopen the
+            // category they browse, not the house default below.
+            val savedLiveRowId = prefs.getString(PREF_LIVE_LAST_ROW, "").orEmpty()
+            val savedLiveRow = savedLiveRowId.takeIf { it.isNotEmpty() }
+                ?.let { savedId -> categories.firstOrNull { it.id == savedId } }
+            if (savedLiveRow != null) {
+                selectedRowId = savedLiveRow.id
+                selectedCategoryLabel = savedLiveRow.name
+                selectedBrandChannelIds = savedLiveRow.channelIds.ifEmpty { null }
+                selectedCategoryIds = if (savedLiveRow.channelIds.isNotEmpty()) null else savedLiveRow.matchIds
+            } else {
+                // Land on the topmost row the user actually curated: the Favourites channel
+                // row, else their highest pinned category, and only then fall back to a
+                // dynamic bucket (Sports etc). Pinned rows used to be skipped entirely
+                // whenever no channel was favourited, which dropped the user into Sports
+                // past the categories they'd deliberately pinned to the top.
+                val hasFavourites = com.lumora.cache.FavoritesStore.getFavoriteChannelIds(this@selectTab).isNotEmpty()
+                val target = categories.firstOrNull { it.id == FAVOURITES_CATEGORY_ID }?.takeIf { hasFavourites }
+                    ?: categories.firstOrNull { it.pinned }
+                    // Never auto-land on Adult - see the same guard in classifyAndShow.
+                    ?: categories.firstOrNull {
+                        it.id?.startsWith(DYNAMIC_BUCKET_ID_PREFIX) == true && it.name != ADULT_BUCKET_LABEL
+                    }
+                if (target != null) {
+                    selectedRowId = target.id
+                    selectedCategoryLabel = target.name
+                    selectedBrandChannelIds = target.channelIds.ifEmpty { null }
+                    selectedCategoryIds = if (target.channelIds.isNotEmpty()) null else target.matchIds
                 }
-            if (target != null) {
-                selectedRowId = target.id
-                selectedCategoryLabel = target.name
-                selectedBrandChannelIds = target.channelIds.ifEmpty { null }
-                selectedCategoryIds = if (target.channelIds.isNotEmpty()) null else target.matchIds
             }
         }
         submitCategories(categories)
@@ -733,6 +756,13 @@ internal fun MainActivity.setupChannelList() {
     // "attach on a child which is not detached" invariant. The rows are text-only, so the
     // animation buys nothing; snap them in place.
     binding.categorySidebar.itemAnimator = null
+    // Same snap-in-place treatment for the shelf panes: a cold start submits the restored
+    // snapshot shelves and then the rebuilt ones back-to-back while visible, and the
+    // change animations could freeze mid-flight on some sticks, leaving poster rows
+    // overlapped until the next tab switch forced a clean bind.
+    binding.seriesContent.itemAnimator = null
+    binding.filmsContent.itemAnimator = null
+    binding.homeContent.itemAnimator = null
     binding.homeContent.layoutManager = LinearLayoutManager(this)
     binding.downloadsContent.layoutManager = LinearLayoutManager(this)
     binding.downloadsContent.adapter = downloadAdapter

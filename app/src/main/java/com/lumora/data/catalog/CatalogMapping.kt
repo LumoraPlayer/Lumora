@@ -43,6 +43,20 @@ object CatalogMapping {
         else -> normalizeTitleForGrouping(channel.name).ifBlank { channel.id }
     }
 
+    /** Comparable year for a channel, mirroring how ingest computes `yearSort` (resolved
+     *  year first, then a leading yyyy in the release date). -1 when neither states one.
+     *  Card grouping is (groupId, year) since the title key alone strips the year and
+     *  would collapse remakes into one card; this is the channel-side half of that pair. */
+    fun yearSortOf(channel: Channel): Int {
+        channel.year?.filter { it.isDigit() }?.take(4)?.toIntOrNull()?.let { return it }
+        val releaseYear = channel.releaseDate.orEmpty().take(4)
+        return if (releaseYear.length == 4 && releaseYear.all { it.isDigit() }) {
+            releaseYear.toInt()
+        } else {
+            -1
+        }
+    }
+
     fun toEntity(
         channel: Channel,
         orderIndex: Int,

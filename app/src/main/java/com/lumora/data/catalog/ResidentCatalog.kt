@@ -150,7 +150,14 @@ object ResidentCatalog {
         fun vodVersions(channel: Channel): List<Channel> {
             val group = CatalogMapping.groupIdOf(channel) ?: return listOf(channel)
             val copies = groupsOf(channel.mediaType)[group] ?: return listOf(channel)
-            return copies.map(CatalogMapping::toChannel)
+            // Cards split by (groupId, year); versions follow the card's year when known.
+            val yearSort = CatalogMapping.yearSortOf(channel)
+            val yearCopies = if (yearSort > 0) {
+                copies.filter { it.yearSort == yearSort }.ifEmpty { copies }
+            } else {
+                copies
+            }
+            return yearCopies.map(CatalogMapping::toChannel)
         }
 
         fun vodVersionGroups(
@@ -162,9 +169,16 @@ object ResidentCatalog {
             for (channel in channels) {
                 val group = CatalogMapping.groupIdOf(channel) ?: continue
                 val copies = groups[group] ?: continue
-                if (copies.size <= 1) continue
-                val key = copies.first().sourceId
-                out[key] = copies.map(CatalogMapping::toChannel)
+                // Split by year like the cards: each year's copies key on their own best.
+                val yearSort = CatalogMapping.yearSortOf(channel)
+                val yearCopies = if (yearSort > 0) {
+                    copies.filter { it.yearSort == yearSort }.ifEmpty { copies }
+                } else {
+                    copies
+                }
+                if (yearCopies.size <= 1) continue
+                val key = yearCopies.first().sourceId
+                out[key] = yearCopies.map(CatalogMapping::toChannel)
             }
             return out
         }
@@ -641,11 +655,14 @@ object ResidentCatalog {
         }
         val cards = ArrayList<CatalogChannelEntity>(groups.size)
         for (group in groups.values) {
-            // The SQL representative query is `SELECT *, MAX(rank) ... GROUP BY groupId`:
-            // the highest rank wins, and equal ranks prefer the provider's own order.
-            cards += group.maxWith(
-                compareBy<CatalogChannelEntity> { it.rank }.thenByDescending { it.orderIndex }
-            )
+            // The SQL representative query is `GROUP BY groupId, yearSort`: one card per
+            // title per year (remakes stay distinct), highest rank winning within each
+            // year, equal ranks preferring the provider's own order.
+            for ((_, yearGroup) in group.groupBy { it.yearSort }) {
+                cards += yearGroup.maxWith(
+                    compareBy<CatalogChannelEntity> { it.rank }.thenByDescending { it.orderIndex }
+                )
+            }
         }
         cards.removeAll { it.rank <= 0 }
         cards.sortWith(

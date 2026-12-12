@@ -163,14 +163,15 @@ internal class DbChannelList(
 
     override fun iterator(): Iterator<Channel> = sequence {
         var after = ""
+        var afterYear = Int.MIN_VALUE
         while (true) {
             val page = runBlocking {
-                dao.vodScanPage(mediaType.name, englishOnly, hideAdult, after, VOD_SCAN_PAGE)
+                dao.vodScanPage(mediaType.name, englishOnly, hideAdult, after, afterYear, VOD_SCAN_PAGE)
             }
             if (page.isEmpty()) break
             for (row in page) {
                 yield(CatalogMapping.toChannel(row))
-                row.groupId?.let { after = it }
+                row.groupId?.let { after = it; afterYear = row.yearSort }
             }
             if (page.size < VOD_SCAN_PAGE) break
         }

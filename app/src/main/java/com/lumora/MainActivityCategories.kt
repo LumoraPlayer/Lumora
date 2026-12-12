@@ -34,6 +34,7 @@ import com.lumora.util.groupCategories
 import com.lumora.util.normalizeLiveChannelKey
 import com.lumora.util.groupSeriesFilmCategories
 import com.lumora.util.CategoryGroup
+import com.lumora.util.cleanCategoryChildLabel
 import com.lumora.util.cleanVodCategoryLabel
 import com.lumora.util.isAdultCategory
 import kotlinx.coroutines.*
@@ -815,17 +816,19 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
                 }
             )
         }
-        val newest = if (tab != 0) {
+        // Real card total for the row label. The row carries no channelIds (see below), so
+        // selecting it pages the whole catalogue by date instead of trapping the grid on
+        // a 30-item preview id set.
+        val newestCount = if (tab != 0) {
             val type = if (tab == 1) com.lumora.model.MediaType.SERIES else com.lumora.model.MediaType.MOVIE
             com.lumora.data.catalog.CatalogRepository.get(this@buildCategoriesForActiveTab)
-                .vodPage(type, null, vodEnglishOnly(), vodHideAdult(), 0, VOD_SHELF_PREVIEW)
-                .filter { com.lumora.data.ProfileStore.allowsChannel(profile, it) }
+                .vodCardCount(type, null, vodEnglishOnly(), vodHideAdult())
         } else {
-            emptyList()
+            0
         }
         MainActivity.SyntheticCategoryRows(
             result = visibleRows,
-            newest = newest,
+            newestCount = newestCount,
             continueWatching = when (tab) {
                 1 -> seriesContinueItems()
                 2 -> movieContinueItems()
@@ -840,7 +843,7 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
         )
     }
     val result = synthetic.result
-    val newestByTab = synthetic.newest
+    val newestCount = synthetic.newestCount
     val continueWatching = synthetic.continueWatching
     // The children cache backs the on-screen sidebar's expand/collapse - only the tab
     // that owns the sidebar may write it (the side menu builds other tabs too).
@@ -876,8 +879,7 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
             CategoryFilter(
                 id = NEWEST_CATEGORY_ID,
                 name = getString(R.string.category_newest),
-                count = newestByTab.size,
-                channelIds = newestByTab.map { it.id }.toSet(),
+                count = newestCount,
                 isDynamic = true
             )
         )
@@ -1073,7 +1075,9 @@ internal fun MainActivity.buildCategoryRows(
             }
             return byName.values
                 .sortedWith(compareByDescending<CategoryFilter> { it.count }.thenBy { it.name.lowercase() })
-                .map { it.copy(isChild = true) }
+                // Display only: tier rows stay separate (picking a quality is the point),
+                // but their labels read as categories, not encoding dumps.
+                .map { it.copy(isChild = true, name = cleanCategoryChildLabel(it.name)) }
         }
 
         fun expandUnit(unit: Pair<CategoryFilter, List<CategoryFilter>>): List<CategoryFilter> {
@@ -1142,9 +1146,32 @@ internal fun MainActivity.buildCategoryRows(
                 // not Cinema, and user content matching the regex is authoritative where a
                 // plain keyword scan would mis-file ADULT SWIM or miss XXX-only names.
                 if (isAdultCategory(name)) return ADULT_BUCKET_LABEL
-                val lower = name.lowercase()
+                // Token-aware matching, not raw substring: "sport" must not file
+                // "Transport" under Sports, nor "action" match "Interaction". Single-token
+                // keywords match whole tokens (with plural/prefix drift, so "sports" and
+                // "documentary" still land); multi-word/phrase keywords match consecutive
+                // tokens. Buckets are primary navigation - a misfiled row reads as broken.
+                val tokens = name.lowercase().split(Regex("[^\\p{L}0-9]+")).filter { it.isNotEmpty() }
+                fun containsTokens(parts: List<String>): Boolean {
+                    if (parts.isEmpty() || parts.size > tokens.size) return false
+                    outer@ for (start in 0..tokens.size - parts.size) {
+                        for (i in parts.indices) {
+                            if (tokens[start + i] != parts[i]) continue@outer
+                        }
+                        return true
+                    }
+                    return false
+                }
                 return dynamicBuckets.firstOrNull { (label, keywords) ->
-                    label != ADULT_BUCKET_LABEL && keywords.any { lower.contains(it) }
+                    label != ADULT_BUCKET_LABEL && keywords.any { keyword ->
+                        val parts = keyword.lowercase().split(Regex("[^\\p{L}0-9]+")).filter { it.isNotEmpty() }
+                        if (parts.size > 1) {
+                            containsTokens(parts)
+                        } else {
+                            val token = parts.firstOrNull() ?: return@any false
+                            tokens.any { it == token || it.startsWith(token) }
+                        }
+                    }
                 }?.first
             }
             val bucketed = LinkedHashMap<String, MutableList<Pair<CategoryFilter, List<CategoryFilter>>>>()
@@ -1275,7 +1302,12 @@ internal fun MainActivity.buildCategoryRows(
                 // one holding hundreds sat further down.
                 // Built even while collapsed, and cached, so expanding is a splice
                 // rather than a full rescan of the tab.
-                val children = members.map { it.first.copy(isChild = true, isParent = false, expanded = false) }
+                val children = members.map {
+                    it.first.copy(
+                        isChild = true, isParent = false, expanded = false,
+                        name = cleanCategoryChildLabel(it.first.name)
+                    )
+                }
                     .sortedWith(compareByDescending<CategoryFilter> { it.count }.thenBy { it.name.lowercase() })
                 childrenByParent[bucketId] = children
                 if (isExpanded) listOf(parent) + children else listOf(parent)
@@ -1548,19 +1580,23 @@ internal fun MainActivity.buildCategoryRows(
                 if (parent.expanded) result.addAll(children)
             }
         }
+        // Utility actions (collapse rail / classic layout) are collected here and
+        // appended at the foot of the rail below: they are view controls, not
+        // categories, and the top of the sidebar is where browsing decisions happen.
+        val utilityRows = mutableListOf<CategoryFilter>()
         if (tab != 0) {
             // Sidebar collapse utility row, mirroring the classic-layout toggle
             // (count = -1 so no shelf/count machinery treats it as a category, and
             // it's in NON_PINNABLE_CATEGORY_IDS so it gets no star).
-            result.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
+            utilityRows.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
         }
         if (tab != 0) result.add(allRow)
         if (tab == 0) {
             val favoriteCount = list.count { it.id in favoriteChannelIds }
             if (favoriteCount > 0) {
                 result.add(CategoryFilter(id = FAVOURITES_CATEGORY_ID, name = getString(R.string.category_favourites), count = favoriteCount))
-                result.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
-                result.add(
+                utilityRows.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
+                utilityRows.add(
                     CategoryFilter(
                         id = CLASSIC_LAYOUT_TOGGLE_ID,
                         name = if (useClassicLayout) getString(R.string.category_group_into_categories) else getString(R.string.category_show_all_categories),
@@ -1568,8 +1604,8 @@ internal fun MainActivity.buildCategoryRows(
                     )
                 )
             } else {
-                result.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
-                result.add(
+                utilityRows.add(CategoryFilter(id = COLLAPSE_CATEGORIES_TOGGLE_ID, name = getString(R.string.category_collapse_categories), count = -1))
+                utilityRows.add(
                     CategoryFilter(
                         id = CLASSIC_LAYOUT_TOGGLE_ID,
                         name = if (useClassicLayout) getString(R.string.category_group_into_categories) else getString(R.string.category_show_all_categories),
@@ -1610,6 +1646,9 @@ internal fun MainActivity.buildCategoryRows(
         } else {
             unpinnedRows
         }
+        // View-control rows (collapse rail, classic layout) close the rail instead of
+        // sitting between the library rows and All at the top.
+        result += utilityRows
         // Legacy shelf pin/hide prefs stored shelf titles ("KIDS & FAMILY"); rows are
         // now keyed by id. Fold any stored value that names a real row (case-
         // insensitively) into that row's id so pre-migration pins/hides keep working.
@@ -1737,7 +1776,7 @@ internal fun MainActivity.gridSpanCount(recyclerView: RecyclerView): Int {
     val widthDp = widthPx / resources.displayMetrics.density
     // Both bounds come from resources so each device class tunes its own grid: the
     // minimum column width drops on a portrait phone (which would otherwise fit only one
-    // poster beside the sidebar), and the max span caps a TV at 5 rather than the 6+ its
+    // poster beside the sidebar), and the max span caps a TV at 6 rather than the 7+ its
     // width alone would allow.
     val minColumnDp = resources.getDimension(R.dimen.poster_grid_min_column_width) /
         resources.displayMetrics.density
@@ -1945,6 +1984,7 @@ internal fun MainActivity.onCategorySelected(category: CategoryFilter) {
     selectedBrandChannelIds = category.channelIds.ifEmpty { null }
     selectedCategoryIds = if (category.id == null) null else category.matchIds
     persistVodSelectionPref()
+    persistLiveSelectionPref()
     if (expandChanged) {
         if (category.expanded) {
             // Was expanded -> collapsing: just remove child rows from the existing
@@ -2621,7 +2661,7 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *  7: quality tiers merge before clustering, cluster children feed the genre buckets, a
  *     bucket over one category promotes it instead of wrapping it, and the thin tail
  *     folds into one "Other" row. */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 13
+private const val CATEGORY_ROWS_LOGIC_VERSION = 14
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */
