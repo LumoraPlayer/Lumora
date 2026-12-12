@@ -27,7 +27,7 @@ data class Channel(
     // the name string.
     val episodeNum: Int? = null,
     // Series episodes only - the season the server filed the episode under, when it states
-    // one (Jellyfin/Plex do, Xtream bakes it into `name` instead). The episode lists can
+    // one (Jellyfin/Plex/Stalker do, Xtream bakes it into `name` instead). The episode lists can
     // parse "S03E03" back out of the name for their own display, but the cross-provider
     // identity keys (watched marks, Continue Watching de-dup) must not: an episode title
     // can itself contain "S01E02", and a media-server name carries no marker at all.

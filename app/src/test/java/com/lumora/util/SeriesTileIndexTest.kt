@@ -99,4 +99,46 @@ class SeriesTileIndexTest {
 
         assertEquals(listOf(first, second), index["42"])
     }
+
+    @Test
+    fun `a version group resolves the copy that lost the show card`() {
+        // Only one copy of a show is a resident card. The episode merged from the other copy
+        // still has to find its own series card through the group - the parent id is the only
+        // link it carries.
+        val panelShow = series("777", "Some Show")
+        val serverShow = series("guid-1", "Some Show", providerId = "jf-1")
+            .copy(isJellyfin = true)
+        val serverEpisode = episode("jf-ep-2", "Episode 2", "guid-1", "jf-1")
+            .copy(isJellyfin = true, season = 1, episodeNum = 2)
+
+        val resolved = seriesCardInVersionGroup(listOf(panelShow, serverShow), serverEpisode)
+
+        assertEquals(serverShow, resolved)
+    }
+
+    @Test
+    fun `a copy from another source cannot stand in for the parent`() {
+        val serverShow = series("777", "Some Show", providerId = "jf-1")
+            .copy(isJellyfin = true)
+        // Same numeric id, but the episode belongs to the panel's account: the server copy is
+        // a different library and must not answer for it.
+        val panelEpisode = episode("ep-2", "S01E02 · Title", "777", "other-panel")
+
+        assertNull(seriesCardInVersionGroup(listOf(serverShow), panelEpisode))
+        assertNull(seriesCardInVersionGroup(null, panelEpisode))
+    }
+
+    @Test
+    fun `an episode without a parent id finds nothing`() {
+        val show = series("777", "Some Show")
+        val episode = Channel(
+            id = "ep-2",
+            name = "S01E02 · Title",
+            url = "http://example/ep-2",
+            mediaType = MediaType.SERIES,
+            episodeNum = 2
+        )
+
+        assertNull(seriesCardInVersionGroup(listOf(show), episode))
+    }
 }

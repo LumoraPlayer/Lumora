@@ -41,14 +41,17 @@ import kotlinx.coroutines.withContext
  * numbering can't be determined. Callers fall back to per-copy state, which is exactly the old
  * behaviour.
  */
-internal fun MainActivity.watchedKeyFor(item: Channel): String? = when (item.mediaType) {
+internal fun MainActivity.watchedKeyFor(
+    item: Channel,
+    fallbackSeriesTitle: String? = null
+): String? = when (item.mediaType) {
     MediaType.LIVE -> null
     MediaType.MOVIE -> movieWatchedKey(item.name)
     // Season-less numbering still keys consistently across providers as long as every copy
     // agrees there is no season, which is the case for the flat-numbered anime/documentary
     // strands that omit it.
     MediaType.SERIES -> episodeWatchedKey(
-        seriesTitleForEpisode(item), tileSeasonNumber(item), item.episodeNum
+        seriesTitleForEpisode(item, fallbackSeriesTitle), tileSeasonNumber(item), item.episodeNum
     )
 }
 
@@ -104,12 +107,17 @@ internal fun episodeWatchedKeys(seriesName: String?, season: Int?, episode: Int?
     return listOf(primary, "e|${parts[1]}|$alias|${parts[3]}")
 }
 
-/** [watchedKeyFor] plus every alias spelling that names the same item (see [episodeWatchedKeys]). */
-internal fun MainActivity.watchedKeysFor(item: Channel): List<String> = when (item.mediaType) {
+/** [watchedKeyFor] plus every alias spelling that names the same item (see [episodeWatchedKeys]).
+ *  [fallbackSeriesTitle] is the show the row is displayed under, for an episode whose own
+ *  parent card cannot be resolved - see [seriesTitleForEpisode]. */
+internal fun MainActivity.watchedKeysFor(
+    item: Channel,
+    fallbackSeriesTitle: String? = null
+): List<String> = when (item.mediaType) {
     MediaType.LIVE -> emptyList()
     MediaType.MOVIE -> listOfNotNull(movieWatchedKey(item.name))
     MediaType.SERIES -> episodeWatchedKeys(
-        seriesTitleForEpisode(item), tileSeasonNumber(item), item.episodeNum
+        seriesTitleForEpisode(item, fallbackSeriesTitle), tileSeasonNumber(item), item.episodeNum
     )
 }
 
@@ -201,11 +209,17 @@ private val LEADING_EPISODE_MARKER_REGEX =
  * Jellyfin or Plex episode is titled "Episode 4" - because there the parent id is the only
  * way to the show's real title.
  */
-private fun MainActivity.seriesTitleForEpisode(item: Channel): String? {
+private fun MainActivity.seriesTitleForEpisode(
+    item: Channel,
+    fallbackSeriesTitle: String? = null
+): String? {
     if (item.episodeNum == null) return null
     seriesTitleFromEpisodeName(item.name)?.let { return it }
     resolveHomeTileSeries(item)?.let { return cleanVodTitle(it.name) }
-    return null
+    // The screen this row is bound on already knows its show. That is the difference between
+    // an episode merged from the copy that lost the card (whose own series card is not
+    // resident) and an unticked one: without the fallback it had no shared key at all.
+    return fallbackSeriesTitle?.takeIf { it.isNotBlank() }
 }
 
 /**
@@ -213,8 +227,13 @@ private fun MainActivity.seriesTitleForEpisode(item: Channel): String? {
  *
  * The per-copy position entry is checked first: it is the authoritative answer for the exact
  * file that played, and it is what a provider with no resolvable title key still relies on.
+ * [fallbackSeriesTitle] is the show the row is displayed under, used only when the episode's
+ * own parent card cannot be resolved.
  */
-internal fun MainActivity.isItemWatched(item: Channel): Boolean {
+internal fun MainActivity.isItemWatched(
+    item: Channel,
+    fallbackSeriesTitle: String? = null
+): Boolean {
     val key = item.id.ifBlank { item.url }
     if (key.isNotBlank() && PlaybackPositionStore.get(this, key)?.isNearComplete == true) return true
     // A show card has no episode number, so there is no per-episode key to consult. Its tick
@@ -223,7 +242,7 @@ internal fun MainActivity.isItemWatched(item: Channel): Boolean {
     if (item.mediaType == MediaType.SERIES && item.episodeNum == null) {
         return seriesWatchedKey(item.name)?.let { WatchedStore.isWatched(this, it) } ?: false
     }
-    return watchedKeysFor(item).any { WatchedStore.isWatched(this, it) }
+    return watchedKeysFor(item, fallbackSeriesTitle).any { WatchedStore.isWatched(this, it) }
 }
 
 /** Shared watched mark for a whole series, keyed by its normalised title. */
@@ -243,7 +262,11 @@ internal fun seriesWatchedKey(seriesTitle: String?): String? {
  */
 internal fun MainActivity.updateSeriesWatchedMarker(
     series: Channel,
-    seasons: List<Pair<String, List<Channel>>>
+    seasons: List<Pair<String, List<Channel>>>,
+    // Off for the toggle paths: there the mark was just written or cleared deliberately, and
+    // a stale per-copy entry on a sibling must not resurrect it. On (the default) for the
+    // detail load, where it repairs marks an older build could not write.
+    repairPerCopyMarks: Boolean = true
 ) {
     if (series.mediaType != MediaType.SERIES) return
     val marker = seriesWatchedKey(series.name) ?: return
@@ -254,7 +277,45 @@ internal fun MainActivity.updateSeriesWatchedMarker(
     // Nothing to compare against - leave an existing marker alone rather than clearing it on
     // a detail page the provider refused to load.
     if (episodes.isEmpty()) return
-    WatchedStore.setWatched(this, marker, episodes.all { isItemWatched(it) })
+    // The rows on this screen belong to the show that was opened, even when a merged row's
+    // own series card is not the resident one - so its title is the safe fallback identity.
+    val fallbackTitle = cleanVodTitle(series.name)
+    if (repairPerCopyMarks) backfillWatchedMarksFromPositions(episodes, fallbackTitle)
+    WatchedStore.setWatched(this, marker, episodes.all { isItemWatched(it, fallbackTitle) })
+}
+
+/**
+ * Writes the shared watched mark for every episode whose own copy finished.
+ *
+ * A per-copy position entry is the precise record that *this* file was watched, and it is
+ * what the row read before cross-provider marks existed. When the show could not be resolved
+ * at the moment it crossed the threshold - an episode merged in from the copy that lost the
+ * show card to another provider - the shared mark was never written, so the same episode on
+ * every other provider stayed unticked and the server was never told. The position entry is
+ * still there, so the mark can be rebuilt from it; a deliberately un-ticked episode has had
+ * its position entry cleared, which is what keeps this from resurrecting one.
+ *
+ * Additive only, batched into one write: this runs over a whole loaded season list.
+ */
+private fun MainActivity.backfillWatchedMarksFromPositions(
+    episodes: List<Channel>,
+    fallbackSeriesTitle: String?
+) {
+    // The keys the rows on screen answer to. Scanning the store rather than the list matters:
+    // where both copies exist, the merge keeps one row per episode number, so the copy whose
+    // position entry proves the episode was seen can be the one that is *not* displayed.
+    val showKeys = HashSet<String>()
+    for (episode in episodes) showKeys.addAll(watchedKeysFor(episode, fallbackSeriesTitle))
+    if (showKeys.isEmpty()) return
+    val missing = HashSet<String>()
+    for (channel in PlaybackPositionStore.getAllNearComplete(this)) {
+        if (channel.mediaType != MediaType.SERIES || channel.episodeNum == null) continue
+        // No fallback for a stored snapshot: it can belong to any show, and naming it after
+        // the screen's show would write a mark for the wrong one.
+        val keys = watchedKeysFor(channel)
+        if (keys.any { it in showKeys }) missing.addAll(keys)
+    }
+    if (missing.isNotEmpty()) WatchedStore.setWatchedBatch(this, missing, true)
 }
 
 /**
@@ -266,12 +327,14 @@ internal fun MainActivity.updateSeriesWatchedMarker(
  * marked so their other clients agree.
  *
  * [alsoPushToServers] is off for state arriving *from* a server, which would otherwise echo
- * straight back to it.
+ * straight back to it. [fallbackSeriesTitle] is the show the row is displayed under, used only
+ * when the episode's own parent card cannot be resolved (see [seriesTitleForEpisode]).
  */
 internal fun MainActivity.setItemWatched(
     item: Channel,
     watched: Boolean,
-    alsoPushToServers: Boolean = true
+    alsoPushToServers: Boolean = true,
+    fallbackSeriesTitle: String? = null
 ) {
     val copyKey = item.id.ifBlank { item.url }
     if (copyKey.isNotBlank()) {
@@ -287,13 +350,17 @@ internal fun MainActivity.setItemWatched(
             else -> PlaybackPositionStore.clear(this, copyKey)
         }
     }
-    val sharedKeys = watchedKeysFor(item)
+    val sharedKeys = watchedKeysFor(item, fallbackSeriesTitle)
     if (sharedKeys.isNotEmpty()) {
         WatchedStore.setWatchedBatch(this, sharedKeys, watched)
         clearSiblingCopyPositions(item, sharedKeys)
     }
+    // The server rows are built from lists pulled earlier, so the just-watched episode stayed
+    // on Continue Watching / Next Up until the next catalog load - even though the server was
+    // being told. Drop the stale copy now; the next pull fills in the real next episode.
+    if (watched) pruneMediaServerRowsForWatched(item, sharedKeys)
     if (alsoPushToServers) {
-        pushWatchedToMediaServers(item, watched)
+        pushWatchedToMediaServers(item, watched, fallbackSeriesTitle)
         // Trakt gets the same mark, under its own toggle. A play that went through the player
         // was already scrobbled; Trakt de-duplicates a history add against that scrobble, so
         // the overlap costs a request rather than a duplicate entry. An un-tick also drops the
@@ -348,6 +415,47 @@ internal fun MainActivity.clearPositionEntriesForWatchedKeys(keys: Set<String>) 
 }
 
 /**
+ * Drops the just-watched episode from the media servers' in-memory Resume and Next Up lists.
+ *
+ * Those rows are built from lists pulled at catalog-load time (or at the end of a Jellyfin
+ * play), so the copy the server held before this mark kept rendering in Continue Watching /
+ * Next Up until one of those happened. That read as the tick being ignored - and once the
+ * finale was ticked, as the finished show being stuck on the row. [pushWatchedToMediaServers]
+ * tells the server itself; this makes the screen agree immediately, and the next pull
+ * replaces what was removed with the real next episode.
+ *
+ * Matched like the removal path: the same provider-scoped id, any spelling of the same
+ * episode's shared key, or - when neither side's show can be resolved for a key - the same
+ * parent id and episode number on the same server.
+ */
+internal fun MainActivity.pruneMediaServerRowsForWatched(
+    item: Channel,
+    sharedKeys: Collection<String>
+) {
+    val keys = sharedKeys.toHashSet()
+    val showId = item.categoryId?.takeIf { it.isNotBlank() }
+    val season = tileSeasonNumber(item)
+    fun matches(entry: Channel): Boolean {
+        if (entry.id == item.id) return true
+        if (keys.isNotEmpty() && watchedKeysFor(entry).any { it in keys }) return true
+        if (item.episodeNum == null || showId == null) return false
+        val entrySeason = tileSeasonNumber(entry)
+        return entry.episodeNum == item.episodeNum &&
+            entry.categoryId == showId && entry.sourceProviderId == item.sourceProviderId &&
+            (season == null || entrySeason == null || season == entrySeason)
+    }
+    for (rows in listOf(
+        jellyfinResumeByServer, jellyfinNextUpByServer,
+        plexResumeByServer, plexNextUpByServer
+    )) {
+        for ((serverId, items) in rows.toMap()) {
+            val kept = items.filterNot(::matches)
+            if (kept.size != items.size) rows[serverId] = kept
+        }
+    }
+}
+
+/**
  * Marks the equivalent item played on every configured Jellyfin-protocol and Plex server.
  *
  * A film resolves straight out of the catalogue - the server's own copy is already a Channel
@@ -361,8 +469,12 @@ internal fun MainActivity.clearPositionEntriesForWatchedKeys(keys: Set<String>) 
  * bailing out when the client map was empty meant a mark made while watching an IPTV copy
  * never reached the server at all, so the episode stayed unwatched in every other client.
  */
-private fun MainActivity.pushWatchedToMediaServers(item: Channel, watched: Boolean) {
-    val shared = watchedKeyFor(item) ?: return
+private fun MainActivity.pushWatchedToMediaServers(
+    item: Channel,
+    watched: Boolean,
+    fallbackSeriesTitle: String? = null
+) {
+    val shared = watchedKeyFor(item, fallbackSeriesTitle) ?: return
     scope.launch {
         try {
             val ownCopies = com.lumora.data.catalog.CatalogRepository.get(this@pushWatchedToMediaServers)
@@ -554,20 +666,34 @@ private suspend fun MainActivity.markOnServer(
 internal fun MainActivity.pushLocalWatchedMarksToJellyfin(
     items: List<com.lumora.data.remote.jellyfin.JellyfinProvider.JellyfinItem>,
     client: com.lumora.data.remote.jellyfin.JellyfinProvider,
-    label: String
+    sourceId: String
 ) {
-    val pending = items.filter { item ->
-        !item.played && item.mediaType != "Series" &&
-            sharedWatchedKeysFor(item).any { WatchedStore.isWatched(this, it) }
-    }
-    if (pending.isEmpty()) return
+    if (items.isEmpty()) return
     scope.launch {
         withContext(Dispatchers.IO) {
-            var pushed = 0
-            for (item in pending) {
-                if (runCatching { client.setPlayed(item.id, true) }.getOrDefault(false)) pushed++
+            val finished = finishedCopyWatchedKeys()
+            val pending = items.filter { item ->
+                !item.played && item.mediaType != "Series" &&
+                    sharedWatchedKeysFor(item).any {
+                        it in finished || WatchedStore.isWatched(this@pushLocalWatchedMarksToJellyfin, it)
+                    }
             }
-            if (pushed > 0) Log.d("LumoraWatched", "backfilled $pushed mark(s) to $label")
+            if (pending.isEmpty()) return@withContext
+            val pushedIds = HashSet<String>()
+            for (item in pending) {
+                if (runCatching { client.setPlayed(item.id, true) }.getOrDefault(false)) {
+                    pushedIds.add(item.id)
+                }
+            }
+            if (pushedIds.isEmpty()) return@withContext
+            // Those episodes just became played on the server, so the resume/Next Up lists
+            // pulled before this pass still name them. Drop them from the rows now; the next
+            // server pull supplies the real next episode.
+            jellyfinResumeByServer[sourceId] = jellyfinResumeByServer[sourceId].orEmpty()
+                .filterNot { rawMediaItemId(it.id) in pushedIds }
+            jellyfinNextUpByServer[sourceId] = jellyfinNextUpByServer[sourceId].orEmpty()
+                .filterNot { rawMediaItemId(it.id) in pushedIds }
+            Log.d("LumoraWatched", "backfilled ${pushedIds.size} mark(s) to $sourceId")
         }
     }
 }
@@ -577,20 +703,48 @@ internal fun MainActivity.pushLocalWatchedMarksToJellyfin(
 internal fun MainActivity.pushLocalWatchedMarksToPlex(
     items: List<com.lumora.data.remote.plex.PlexProvider.PlexItem>,
     client: com.lumora.data.remote.plex.PlexProvider,
-    label: String
+    sourceId: String
 ) {
-    val pending = items.filter { item ->
-        !item.played && item.mediaType != "Series" &&
-            sharedWatchedKeysFor(item).any { WatchedStore.isWatched(this, it) }
-    }
-    if (pending.isEmpty()) return
+    if (items.isEmpty()) return
     scope.launch {
         withContext(Dispatchers.IO) {
-            var pushed = 0
-            for (item in pending) {
-                if (runCatching { client.markWatched(item.id) }.getOrDefault(false)) pushed++
+            val finished = finishedCopyWatchedKeys()
+            val pending = items.filter { item ->
+                !item.played && item.mediaType != "Series" &&
+                    sharedWatchedKeysFor(item).any {
+                        it in finished || WatchedStore.isWatched(this@pushLocalWatchedMarksToPlex, it)
+                    }
             }
-            if (pushed > 0) Log.d("LumoraWatched", "backfilled $pushed mark(s) to $label")
+            if (pending.isEmpty()) return@withContext
+            val pushedIds = HashSet<String>()
+            for (item in pending) {
+                if (runCatching { client.markWatched(item.id) }.getOrDefault(false)) {
+                    pushedIds.add(item.id)
+                }
+            }
+            if (pushedIds.isEmpty()) return@withContext
+            plexResumeByServer[sourceId] = plexResumeByServer[sourceId].orEmpty()
+                .filterNot { rawMediaItemId(it.id) in pushedIds }
+            plexNextUpByServer[sourceId] = plexNextUpByServer[sourceId].orEmpty()
+                .filterNot { rawMediaItemId(it.id) in pushedIds }
+            Log.d("LumoraWatched", "backfilled ${pushedIds.size} mark(s) to $sourceId")
         }
     }
+}
+
+/**
+ * The shared watched keys of every copy this install finished, rebuilt from the per-copy
+ * position entries.
+ *
+ * The normal path writes the shared mark at the moment an episode finishes, so this is empty
+ * most of the time. It matters for history recorded when the show behind a merged episode
+ * could not be resolved: the position entry is still there, and it is the only evidence the
+ * episode was seen. The media-server backfill uses it so a finish made on an IPTV copy still
+ * clears that episode's resume point on the Jellyfin/Plex copy - otherwise the server's own
+ * Continue Watching row kept offering an episode already watched here.
+ */
+private fun MainActivity.finishedCopyWatchedKeys(): Set<String> {
+    val keys = HashSet<String>()
+    for (channel in PlaybackPositionStore.getAllNearComplete(this)) keys.addAll(watchedKeysFor(channel))
+    return keys
 }

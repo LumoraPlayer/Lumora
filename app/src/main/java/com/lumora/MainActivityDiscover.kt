@@ -24,6 +24,7 @@ import com.lumora.ui.attachBlinkingCursor
 import com.lumora.util.cleanVodTitle
 import com.lumora.util.isUnreleasedEpisode
 import com.lumora.util.normalizeTitleForGrouping
+import com.lumora.util.seriesCardInVersionGroup
 import com.lumora.util.seriesTileIndex
 import com.lumora.util.versionGroupContaining
 import com.lumora.util.isAdultCategory
@@ -919,6 +920,13 @@ internal fun MainActivity.resolveHomeTileSeries(channel: Channel): Channel? {
                 it.isJellyfin == channel.isJellyfin && it.isPlex == channel.isPlex &&
                 (channel.sourceProviderId == null || it.sourceProviderId == channel.sourceProviderId)
         }?.let { return it }
+        // A copy that lost the card to another provider is not a resident series card at
+        // all - only the version map still names it. Without this the episodes merged from
+        // that copy resolved to no show, so their shared watched key came back empty: they
+        // never ticked, a finished one never reached the media server, and neither copy's
+        // resume point was cleared when the other was marked watched.
+        seriesCardInVersionGroup(versionGroupContaining(seriesVersions, id), channel)
+            ?.let { return it }
     }
     // The name-based fallbacks below walk the provider's series rows. That list is copied
     // out of the catalogue here rather than kept: the fallbacks are only reached for rows

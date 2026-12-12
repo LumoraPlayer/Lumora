@@ -1260,6 +1260,10 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
     }
 
     val isSeries = item.mediaType == MediaType.SERIES
+    // Every episode row on this screen belongs to the show that was opened. A row merged in
+    // from the copy that lost the series card may not resolve its own parent, so this is the
+    // fallback title its watched key, its server push and its sibling clear are built from.
+    val fallbackSeriesTitle = if (isSeries) cleanVodTitle(item.name) else null
     titleText.text = item.name
     metaText.text = detailMetaLine(item, item.imdbRating)
     itemsList.layoutManager = LinearLayoutManager(this)
@@ -1317,6 +1321,11 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
             ?.filter { isChannelSourceEnabled(it, configs, servers) }
     } else null
     if (seriesGroup != null && seriesGroup.size > 1) {
+        // Keep every copy reachable for the episode rows this screen merges. Only one copy
+        // of a show can be a resident series card (the group's representative); the others
+        // are known solely through this map, and an episode merged from one of them needs
+        // its parent card to resolve the show its watched key is built from.
+        seriesVersions = seriesVersions + (seriesGroup.first().id to seriesGroup)
         renderSeriesVersionChips(seriesGroup)
     } else if (isSeries && seriesGroup == null && item.id.isNotBlank()) {
         // A series opened from Discover has no resident version map (the database queries
@@ -1458,7 +1467,7 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
                 continue
             }
             check.visibility = View.VISIBLE
-            val watched = episodes.all { isItemWatched(it) }
+            val watched = episodes.all { isItemWatched(it, fallbackSeriesTitle) }
             check.isSelected = watched
             check.contentDescription = getString(
                 if (watched) R.string.season_mark_unwatched else R.string.season_mark_watched
@@ -1473,22 +1482,29 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
     fun toggleSeasonWatched(seasons: List<Pair<String, List<Channel>>>, index: Int) {
         val episodes = seasons.getOrNull(index)?.second ?: return
         if (episodes.isEmpty()) return
-        val allWatched = episodes.all { isItemWatched(it) }
+        val allWatched = episodes.all { isItemWatched(it, fallbackSeriesTitle) }
         val target = !allWatched
         // Only rows whose state actually changes: a season tick re-marked every episode even
         // when most were already watched, and every one of those re-marks fired its own
         // server/Trakt/Simkl push. The remote pushes then go out once, as a batch, after the
         // local marks are in - see pushWatchedToSeason.
-        val changed = episodes.filter { isItemWatched(it) != target }
+        val changed = episodes.filter { isItemWatched(it, fallbackSeriesTitle) != target }
         // setItemWatched, not a bare store write: the mark has to land on every other copy
         // of each episode, not just this season's ids. The remote half is deferred to the
         // batched push below, so a 20-episode season does not open 20 concurrent sessions.
-        for (ep in changed) setItemWatched(ep, target, alsoPushToServers = false)
+        for (ep in changed) {
+            setItemWatched(
+                ep, target,
+                alsoPushToServers = false,
+                fallbackSeriesTitle = fallbackSeriesTitle
+            )
+        }
         if (changed.isNotEmpty()) pushWatchedToSeason(changed, target)
         // Recompute against the show card's own title: the episode rows can spell the show
         // differently ("Natalee Holloway" vs "Taken: Natalee Holloway"), so the marker has
-        // to be maintained from the card, not inferred from the episode key.
-        updateSeriesWatchedMarker(item, seasons)
+        // to be maintained from the card, not inferred from the episode key. No per-copy
+        // repair here: this pass just wrote or cleared each mark deliberately.
+        updateSeriesWatchedMarker(item, seasons, repairPerCopyMarks = false)
         itemAdapter.notifyDataSetChanged()
         refreshSeasonChipStates(seasons)
         playButtonRefresh?.invoke()
@@ -1567,8 +1583,9 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
             refreshHomeShelvesIfShowing()
             // Marking or un-marking changes whether the show is complete. The marker is
             // recomputed from the show card's title, because episode names may spell it
-            // differently ("Natalee Holloway" vs "Taken: Natalee Holloway").
-            updateSeriesWatchedMarker(item, detailSeasons)
+            // differently ("Natalee Holloway" vs "Taken: Natalee Holloway"). No per-copy
+            // repair here: an explicit un-tick must stay un-ticked.
+            updateSeriesWatchedMarker(item, detailSeasons, repairPerCopyMarks = false)
             // preserveUi for the same reason as toggleSeasonWatched above.
             if (!showingHome && activeTab != 0) scope.launch { classifyAndShow(preserveUi = true) }
             refreshSeasonChipStates(detailSeasons)
@@ -1576,8 +1593,13 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
         },
         // Watched state is cross-provider: the same episode on Plex, on Jellyfin and on any
         // number of IPTV panels is one thing, and finishing any copy counts for all of them.
-        isWatched = { episode -> isItemWatched(episode) },
-        applyWatched = { episode, watched -> setItemWatched(episode, watched) }
+        isWatched = { episode -> isItemWatched(episode, fallbackSeriesTitle) },
+        applyWatched = { episode, watched ->
+            setItemWatched(
+                episode, watched,
+                fallbackSeriesTitle = fallbackSeriesTitle
+            )
+        }
     )
     itemsList.adapter = itemAdapter
 
@@ -1844,7 +1866,8 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
         // Nothing part-watched: scan the chain in order, skipping finished
         // (near-complete) episodes, and land on the first episode that still needs
         // watching. Every episode finished falls back to episode 1.
-        val target = inProgress?.first ?: ordered.firstOrNull { !isItemWatched(it) }
+        val target = inProgress?.first
+            ?: ordered.firstOrNull { !isItemWatched(it, fallbackSeriesTitle) }
             ?: ordered.firstOrNull() ?: return null
         return SeriesTargetSelection(target, ordered, inProgress != null)
     }

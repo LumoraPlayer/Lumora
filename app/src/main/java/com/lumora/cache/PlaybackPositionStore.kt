@@ -193,6 +193,21 @@ object PlaybackPositionStore {
             .mapNotNull { entry -> entry.value.channel?.let { entry.key to it } }
 
     /**
+     * Channels whose own copy finished, from the position entries alone.
+     *
+     * [getAllInProgress] is the complement (not near-complete); this is the other half, and
+     * it exists for the cross-provider passes that have to rebuild a shared watched mark
+     * from a per-copy finish. A position entry is per file, so a finish recorded on a copy
+     * whose show could not be named at the time would otherwise be invisible to every other
+     * copy of that episode.
+     */
+    fun getAllNearComplete(context: Context): List<Channel> =
+        ensureLoaded(context).entries
+            .filter { it.value.isNearComplete }
+            .mapNotNull { entry -> entry.value.channel }
+            .filter { it.id.isNotBlank() || it.url.isNotBlank() }
+
+    /**
      * Resume position per card id, 0..1, for the poster progress bars.
      *
      * Keyed by the played item's own id *and* its parent series id: a series card in the

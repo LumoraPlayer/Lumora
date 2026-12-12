@@ -3007,7 +3007,14 @@ internal fun MainActivity.saveCurrentPlaybackPosition() {
     // moment it happens. Only on the transition: re-saving an already-finished position on
     // every teardown would re-push the same mark to every server each time.
     if (!wasWatched && PlaybackPositionStore.get(this, key)?.isNearComplete == true) {
-        setItemWatched(saveChannel, watched = true)
+        // The show the series screen opened is the identity fallback for a row whose own
+        // parent card is not resident (a copy merged in from the provider that lost the
+        // card); without it the finish never reached the other copies or the server.
+        setItemWatched(
+            saveChannel,
+            watched = true,
+            fallbackSeriesTitle = currentSeriesVersionContext?.first?.name
+        )
     }
 }
 

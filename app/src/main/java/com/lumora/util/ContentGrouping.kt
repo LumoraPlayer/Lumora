@@ -1317,6 +1317,33 @@ fun versionGroupContaining(groups: Map<String, List<Channel>>, id: String): List
     groups[id] ?: groups.values.firstOrNull { group -> group.any { it.id == id } }
 
 /**
+ * The show card [channel] is an episode of, from the copies in [group].
+ *
+ * A title that exists on several providers gets one card in the Series tab, and that card
+ * belongs to exactly one copy - the user's own library outranks a panel, so adding a Jellyfin
+ * copy moves the card off the panel. The other copy's series card is then *not* in the
+ * resident catalogue list even though its episodes are being merged into the same episode
+ * list, and those rows lose the only thing that links them back to their show: the parent id.
+ * This resolves that link through the version group instead.
+ *
+ * Matched on the parent id the episode carries plus the provider it came from: ids are
+ * provider-scoped, so a numeric Xtream series id and a Jellyfin GUID can never be confused,
+ * and the source guard keeps a parallel import from standing in for the wrong copy. Null when
+ * the group does not hold that copy (or the channel carries no parent id).
+ */
+fun seriesCardInVersionGroup(group: List<Channel>?, channel: Channel): Channel? {
+    // Only an episode has a parent series id in this slot; a show card's categoryId is a
+    // browse category and must never be read as "the show I belong to".
+    if (channel.episodeNum == null) return null
+    val id = channel.categoryId?.takeIf { it.isNotBlank() } ?: return null
+    return group?.firstOrNull { copy ->
+        copy.mediaType == MediaType.SERIES && copy.episodeNum == null && copy.id == id &&
+            copy.isJellyfin == channel.isJellyfin && copy.isPlex == channel.isPlex &&
+            (channel.sourceProviderId == null || copy.sourceProviderId == channel.sourceProviderId)
+    }
+}
+
+/**
  * Show-level series entries keyed by id, for resolving an episode back to the show it belongs
  * to ([com.lumora.MainActivity.resolveHomeTileSeries]).
  *

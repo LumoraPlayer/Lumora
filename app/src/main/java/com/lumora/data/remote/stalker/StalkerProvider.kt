@@ -107,12 +107,19 @@ class StalkerProvider(
             // for any label without a parseable number.
             .sortedBy { Regex("\\d+").find(it.label)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
         return seasons.map { season ->
+            // The portal states the season in the label ("Season 3", "Season 28"). Keep the
+            // number: without it these episodes keyed as the *unknown* season, so a Stalker
+            // copy of S02E05 never matched the same episode on a panel or media server -
+            // no shared watched mark, no cross-provider resume clear, and a finished season
+            // could still be offered as next up.
+            val seasonNumber = Regex("""\d+""").find(season.label)?.value?.toIntOrNull()
             season.label to season.numbers.sorted().map { ep ->
                 Channel(
                     id = "$seriesId:${season.label}:$ep",
                     name = "Episode $ep",
                     url = "",
                     episodeNum = ep,
+                    season = seasonNumber,
                     stalkerCmd = season.cmd,
                     mediaType = MediaType.SERIES,
                     // Stamp the parent series id so Continue Watching / Next Up tiles
