@@ -255,6 +255,47 @@ internal suspend fun MainActivity.buildVodContent(
 }
 
 /**
+ * Paint a cached Series/Films start screen without waiting for the live catalogue read.
+ *
+ * A VOD start screen only needs the bounded snapshot in [VodContentStore]; the provider
+ * loader still reads Live TV and validates/rebuilds this snapshot in the background. On a
+ * large catalogue, waiting for every live row before even opening this cache made a valid
+ * Series/Films snapshot sit behind the startup spinner.
+ */
+internal fun MainActivity.restoreCachedVodStartScreen() {
+    val requestedScreen = pendingStartScreen ?: return
+    val tab = startScreenTab(requestedScreen)
+    if (tab !in 1..2 || showingDiscover || !VodContentStore.hasCache(this)) return
+
+    scope.launch(Dispatchers.IO) {
+        val (key, saved) = VodContentStore.load(this@restoreCachedVodStartScreen) ?: return@launch
+        val content = withContext(Dispatchers.Default) { refreshVodLead(saved) }
+
+        withContext(Dispatchers.Main) {
+            if (isFinishing || isDestroyed || vodContentCache != null) return@withContext
+
+            vodContentCache = VodContentCache(key, content)
+            applyVodContent(content)
+
+            val hasStartContent = if (tab == 1) {
+                content.seriesList.isNotEmpty()
+            } else {
+                content.filmList.isNotEmpty()
+            }
+            if (
+                hasStartContent &&
+                pendingStartScreen == requestedScreen &&
+                canApplyStartScreen(requestedScreen)
+            ) {
+                takeStartScreen()
+                uiPainted = true
+                selectTab(tab)
+            }
+        }
+    }
+}
+
+/**
  * Rebuilds the sidebar and re-applies the current filter after a completed VOD build.
  *
  * Without this the fresh model only reached the shelf adapters: a viewer already sitting on

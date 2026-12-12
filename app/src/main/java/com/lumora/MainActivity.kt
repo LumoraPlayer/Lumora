@@ -1740,6 +1740,9 @@ class MainActivity : AppCompatActivity() {
         // dispatch reads this flag, so setting it here is enough; it's untouched afterwards,
         // so navigating away and back behaves exactly as it always has.
         if (!hasProviderEnabled()) showingDiscover = true
+        // A persisted Series/Films start screen can paint from the bounded VOD snapshot
+        // while the full Live TV catalogue is still being read.
+        restoreCachedVodStartScreen()
         // Cheap (no network) - just parses each script's PLUGIN manifest header - but async
         // since it runs the JS engine, so kick it off early rather than on first use.
         // loadSavedProvider()'s gate (see loadAllConfiguredProviders) checks enabledStreamSearchPlugin(),
