@@ -161,13 +161,24 @@ internal class StreamResolver(
         var trying = false
         var searchesDone = 0
         var attempts = 0
+        /** A candidate has actually rendered, or a resolve-only hand-off succeeded. */
         var playbackStarted = false
+        /** The player is open for a candidate that has not proved itself yet. */
+        var trialActive = false
+        /** This resolver brought the player up, so giving up has to close it again. */
+        var trialOpenedPlayer = false
+        /** The find is over; nothing else may start from this resolver. */
+        var finished = false
+        /** The candidate on trial. Last-good and the Versions marker are written only if it plays. */
+        var trialSource: FoundSource? = null
+        /** The player attempt the trial belongs to - any other play bumps it (see tryNext). */
+        var trialAttemptStartedAt = 0L
         // A manual pick has nothing to search, so nothing to wait for either - the single queued
         // source either opens or the dialog says so.
         val expectedSearches = if (onlySource != null) 0
         else (if (plugin != null) 1 else 0) + (if (siteProviders.isNotEmpty()) 1 else 0) +
             (if (stremioAddons.isNotEmpty()) 1 else 0)
-        lateinit var searchJob: Job
+        var searchJob: Job? = null
 
         // Searches still running that can produce a direct-play (web) source. A native-torrent
         // answer waits for these, capped by [WEB_SOURCE_GRACE_MS], instead of starting first just
@@ -191,26 +202,61 @@ internal class StreamResolver(
             watching = null
         }
 
+        /**
+         * Mirrors the find's progress into the player while a source is being opened.
+         *
+         * The search dialog is gone by then, so without this a candidate on trial is a black
+         * screen behind a spinner; the line says what is actually happening ("Opening X…",
+         * attempt 2) and is removed by [MainActivity.confirmFindPlaybackTrial] or by closing
+         * the player when the find gives up.
+         */
+        fun updateTrialOverlay() {
+            if (playbackStarted) return
+            val b = activity.binding
+            b.findTrialStatus.text = status.text
+            b.findTrialDetail.text = detail.text
+            b.findTrialDetail.visibility =
+                if (detail.visibility == View.VISIBLE && detail.text.isNotBlank()) View.VISIBLE
+                else View.GONE
+            b.findTrialOverlay.visibility = View.VISIBLE
+            // A candidate that failed takes the spinner with it through the player's own error
+            // handler, which is muted during the trial; the next attempt must still look busy.
+            if (activity.isPlayerVisible) b.bufferingSpinner.visibility = View.VISIBLE
+        }
+
         val dialog = LumoraDialog.Builder(activity)
             .setTitle(activity.getString(R.string.scraper_dialog_title, item.name + epTag))
             .setView(container)
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener {
-                if (!playbackStarted) {
-                    searchJob.cancel()
-                    cancelGrace()
-                    // A native-torrent resolve (a plugin magnet or a Stremio infoHash) does not
-                    // stop when its coroutine is cancelled - TorrentEngine.start() blocks until
-                    // TorrentEngine.stop() is called. Only reachable before any playback started
-                    // (a successful resolve dismisses this dialog first), so nothing live is
-                    // being torn down; without this, cancelling mid-resolve left the engine
-                    // downloading unattended.
-                    activity.stopActiveTorrentSession()
-                    // A dismiss mid-trial leaves the watchdog armed and the player listener
-                    // attached - the attempt would keep being watched (and could still advance
-                    // the queue) after the dialog is gone.
-                    clearWatch()
-                }
+                // This resolver closed the dialog for a source that is opening (trialActive),
+                // that has opened (playbackStarted), or the find has already ended (finished).
+                // None of those is the user backing out. The listener is posted, so these must
+                // be states that outlive this resolver's dismiss() call - a transient
+                // "dismissing internally" flag would already be back to false when it runs.
+                if (finished || playbackStarted || trialActive) return@setOnDismissListener
+                // Mark the find dead before any cleanup: a resolve already in flight runs on
+                // the activity scope, so cancelling the search job alone would not stop it from
+                // calling startPlayback for a dialog the user just closed.
+                finished = true
+                searchJob?.cancel()
+                cancelGrace()
+                // A native-torrent resolve (a plugin magnet or a Stremio infoHash) does not
+                // stop when its coroutine is cancelled - TorrentEngine.start() blocks until
+                // TorrentEngine.stop() is called. Only reachable before any playback started
+                // (a successful resolve dismisses this dialog first), so nothing live is
+                // being torn down; without this, cancelling mid-resolve left the engine
+                // downloading unattended.
+                activity.stopActiveTorrentSession()
+                // A dismiss mid-trial leaves the watchdog armed and the player listener
+                // attached - the attempt would keep being watched (and could still advance
+                // the queue) after the dialog is gone.
+                clearWatch()
+                trialActive = false
+                activity.finishFindPlaybackTrial()
+                // Backing out of a find that had already opened the player must not leave
+                // that player behind on a candidate the user just cancelled.
+                if (trialOpenedPlayer && activity.isPlayerVisible) activity.hidePlayer()
             }
             .create()
         // No "pick a source" button. An embed host or release name is not a decision anyone can make
@@ -227,7 +273,30 @@ internal class StreamResolver(
          */
         fun confirmPlayback() {
             if (watchdog == null && watching == null) return
+            // A frame from anything other than the attempt this trial armed is not a
+            // confirmation of this source - the viewer may have started something else while
+            // a candidate was still buffering. Leave that playback alone.
+            if (!activity.isPlayerVisible || activity.currentStreamStartMs != trialAttemptStartedAt) {
+                clearWatch()
+                trialActive = false
+                activity.finishFindPlaybackTrial()
+                return
+            }
             clearWatch()
+            trialActive = false
+            playbackStarted = true
+            // Last-good and the Versions "playing now" marker describe a source that works.
+            // Writing them when a candidate merely starts meant a dead source could become the
+            // thing the next find preferred, and the picker could mark a stream that never played.
+            trialSource?.let { played ->
+                prefs.edit().putString(KEY_LAST_GOOD, played.lastGoodKey()).apply()
+                activity.playingFoundSourceKey = played.key()
+            }
+            if (dialog.isShowing) dialog.dismiss()
+            // From here the player owns failure handling: retries, version failover, toasts and
+            // the external-player offer all become available again. The audio check is re-run on
+            // the now-playing tracks for a source that renders video but cannot be heard.
+            activity.confirmFindPlaybackTrial()
             // The search is deliberately *not* cancelled here. It is no longer needed for
             // playback - the queue cannot steal a started stream (tryNext returns early while
             // playbackStarted) - but its results are what the Versions picker offers, and the
@@ -236,17 +305,43 @@ internal class StreamResolver(
             // searches already in flight finishing rather than a Chromium page load per site.
         }
 
+        /**
+         * The queue is spent without a frame ever arriving.
+         *
+         * Closes whatever the trial opened, puts the viewer back on the title, and says once
+         * that nothing could be played. This is the only place a failed find reports anything:
+         * a candidate that dies on its way in is a discarded option and stays silent.
+         */
+        fun finishWithoutPlayback(manual: Boolean) {
+            if (finished) return
+            finished = true
+            clearWatch()
+            trialActive = false
+            activity.finishFindPlaybackTrial()
+            searchJob?.cancel()
+            cancelGrace()
+            activity.stopActiveTorrentSession()
+            if (dialog.isShowing) dialog.dismiss()
+            if (trialOpenedPlayer && activity.isPlayerVisible) activity.hidePlayer()
+            if (manual) {
+                activity.scraperToast(activity.getString(R.string.play_source_failed))
+            } else if (!activity.isFinishing && !activity.isDestroyed) {
+                LumoraDialog.Builder(activity)
+                    .setTitle(activity.getString(R.string.play_couldnt_open_title))
+                    .setMessage(activity.getString(R.string.scraper_no_playable_source))
+                    .setPositiveButton(activity.getString(R.string.play_ok), null)
+                    .show()
+            }
+        }
+
         fun startPlayback(source: FoundSource, url: String, headers: Map<String, String>,
                           subtitles: List<PluginSubtitle>, audio: String?, mimeType: String?,
                           maintainTokenQuery: String? = null) {
-            // A manual pick whose dialog was dismissed while the source was still resolving: the
-            // user backed out, and playing now would resurrect what they cancelled. Only the
-            // single-source path can land here - the search path arms nothing until it plays.
+            // The user backed out (or the find already ended) while this source was still
+            // resolving. Playing now would resurrect what they cancelled.
+            if (finished) return
             if (onlySource != null && !dialog.isShowing) return
             cancelGrace()
-            playbackStarted = true
-            prefs.edit().putString(KEY_LAST_GOOD, source.lastGoodKey()).apply()
-            dialog.dismiss()
 
             val resolved = item.copy(
                 id = item.id + epTag,
@@ -258,19 +353,26 @@ internal class StreamResolver(
             if (onResolved != null) {
                 // Resolve-only: nothing is playing, so there is no first frame to wait for and no
                 // watchdog to arm. The search is stopped here instead.
-                searchJob.cancel()
+                playbackStarted = true
+                trialActive = false
+                prefs.edit().putString(KEY_LAST_GOOD, source.lastGoodKey()).apply()
+                dialog.dismiss()
+                searchJob?.cancel()
                 onResolved?.invoke(resolved)
                 return
             }
 
+            // The candidate is on trial from this point. The flag goes up before showPlayerFor,
+            // which starts the media and can fail before this function returns; until a frame
+            // arrives the player's own error UI and recovery must not engage.
+            trialActive = true
+            trialSource = source
+            if (!activity.isPlayerVisible) trialOpenedPlayer = true
+            dialog.dismiss()
+
             activity.hideContentDetail()
             activity.showPlayerFor(
-                item.copy(
-                    id = item.id + epTag,
-                    name = item.name + epTag,
-                    url = url,
-                    streamHeaders = headers.ifEmpty { null },
-                    episodeNum = episode,
+                resolved.copy(
                     pluginToken = (source as? FoundSource.FromPlugin)?.result?.token,
                     pluginId = (source as? FoundSource.FromPlugin)?.plugin?.id,
                 ),
@@ -279,7 +381,11 @@ internal class StreamResolver(
                 audio = audio,
                 mimeType = mimeType,
                 maintainTokenQuery = maintainTokenQuery,
+                findTrial = true,
             )
+            // showPlayerFor's beginStreamAttempt() stamped the attempt; anything else that
+            // plays from now on gets a different stamp and ends this find (see tryNext).
+            trialAttemptStartedAt = activity.currentStreamStartMs
             activity.detailReturnItem = item
             // Publish the queue's provenance so the Versions picker can list every site that was
             // found - and mark the one that won - for as long as this playback lasts.
@@ -296,19 +402,31 @@ internal class StreamResolver(
                 activity.lastFindSeason = season
                 activity.lastFindEpisode = episode
             }
-            activity.playingFoundSourceKey = source.key()
+            updateTrialOverlay()
 
             // A source that resolves to a URL can still never deliver a frame - a signed segment
             // that 403s makes ExoPlayer retry forever without raising an error, which shows up as a
             // spinner that never resolves. Nothing in the resolve path can see that, so the queue is
             // held open until this attempt proves itself and abandoned if it does not.
             clearWatch()
+            // Whether this attempt actually put a frame on screen. READY alone is not proof for
+            // a stream with a video track - ExoPlayer can be ready to play while every segment
+            // still 403s - and treating that as a success is what handed a dead candidate to
+            // the normal error path (and its popups) before it had ever shown a picture.
+            var frameRendered = false
             val listener = object : androidx.media3.common.Player.Listener {
-                override fun onRenderedFirstFrame() = confirmPlayback()
+                override fun onRenderedFirstFrame() {
+                    frameRendered = true
+                    confirmPlayback()
+                }
                 override fun onPlaybackStateChanged(state: Int) {
-                    // STATE_READY as well as a rendered frame: an audio-only or still-image stream
-                    // never renders one, and is not a stall.
-                    if (state == androidx.media3.common.Player.STATE_READY) confirmPlayback()
+                    if (state != androidx.media3.common.Player.STATE_READY) return
+                    // An audio-only or still-image stream has no video track to render, so
+                    // READY is the best proof it will ever give. A video stream waits for the
+                    // frame; the stall timeout is still the fallback if it never arrives.
+                    val hasVideo = activity.playerManager.getExoPlayer().currentTracks.groups
+                        .any { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+                    if (!hasVideo || frameRendered) confirmPlayback()
                 }
 
                 /**
@@ -323,21 +441,36 @@ internal class StreamResolver(
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     if (!activity.isPlayerVisible) return
                     clearWatch()
-                    playbackStarted = false
+                    trialActive = false
                     trying = false
+                    // activity.findPlaybackTrialActive deliberately stays set: the player is
+                    // still open on a dead candidate, so the next attempt must stay quiet too.
                     advance?.invoke()
                 }
             }
             watching = listener
             activity.playerManager.getExoPlayer().addListener(listener)
             val timeout = Runnable {
-                // Left the player, or it recovered on its own - either way this is not ours to act on.
-                if (!activity.isPlayerVisible || activity.playerManager.playbackState == androidx.media3.common.Player.STATE_READY) {
+                // Left the player - nothing to continue for.
+                if (!activity.isPlayerVisible) {
+                    clearWatch()
+                    trialActive = false
+                    activity.finishFindPlaybackTrial()
+                    return@Runnable
+                }
+                // It recovered on its own: that is playback, hand it to the player. A video
+                // stream that is READY but has still not rendered a frame after the full stall
+                // timeout has not produced anything watchable, so it is a failed candidate too.
+                val hasVideo = activity.playerManager.getExoPlayer().currentTracks.groups
+                    .any { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+                if (activity.playerManager.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    (!hasVideo || frameRendered)
+                ) {
                     confirmPlayback()
                     return@Runnable
                 }
                 clearWatch()
-                playbackStarted = false
+                trialActive = false
                 trying = false
                 advance?.invoke()
             }
@@ -347,16 +480,41 @@ internal class StreamResolver(
 
         /** Resolves the best untried source, and on failure the next best. */
         fun tryNext() {
-            if (trying || playbackStarted) return
+            if (finished || trying || trialActive || playbackStarted) return
+            // The trial brought the player up and the viewer has since left it, or started
+            // something else entirely. A late search result must not resurrect playback over
+            // whatever they moved to; the find is over even though its background searches may
+            // still be finishing.
+            if (trialOpenedPlayer &&
+                (!activity.isPlayerVisible || activity.currentStreamStartMs != trialAttemptStartedAt)
+            ) {
+                finished = true
+                activity.finishFindPlaybackTrial()
+                searchJob?.cancel()
+                return
+            }
             val next = found.sortedWith(ranking(lastGood, preferDub)).firstOrNull { it.key() !in tried }
             if (next == null) {
-                if (searchesDone >= expectedSearches) status.text = activity.getString(R.string.scraper_no_sources)
-                // A manual pick's dialog is already gone by the time the source it named fails -
-                // startPlayback dismisses it on the way out, and a failed resolve never gets
-                // there. Without this the user is left on a stalled player with no explanation.
-                if (onlySource != null && !dialog.isShowing && !playbackStarted) {
-                    activity.scraperToast(activity.getString(R.string.play_source_failed))
+                if (playbackStarted) return
+                if (searchesDone < expectedSearches) {
+                    // Nothing left among the answers so far, but a source that can still produce
+                    // a candidate is running. Say so instead of leaving the last failed
+                    // "Opening…" line up; the next result (or the last search finishing) calls
+                    // this again.
+                    detail.visibility = View.GONE
+                    status.text = activity.getString(R.string.scraper_finding_sources)
+                    updateTrialOverlay()
+                    return
                 }
+                if (attempts == 0) {
+                    // The search itself found nothing: the dialog says so and stays up, as it
+                    // always has - there is no player to close and no error to report.
+                    status.text = activity.getString(R.string.scraper_no_sources)
+                    return
+                }
+                // Candidates were found and every one was refused. That is the one outcome the
+                // viewer hears about, once, after the trial UI is gone.
+                finishWithoutPlayback(manual = onlySource != null)
                 return
             }
             trying = true
@@ -365,6 +523,7 @@ internal class StreamResolver(
             status.text = activity.getString(R.string.scraper_opening_source, next.title)
             detail.visibility = View.VISIBLE
             detail.text = activity.getString(R.string.scraper_attempt_detail, next.detail, attempts)
+            updateTrialOverlay()
 
             activity.scope.launch {
                 when (next) {

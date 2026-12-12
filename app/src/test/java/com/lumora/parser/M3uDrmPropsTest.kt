@@ -244,6 +244,72 @@ class M3uDrmPropsTest {
     }
 
     @Test
+    fun `drm_legacy clearkey static key attaches`() {
+        val channels = parse(
+            "#EXTINF:-1,Ch\n" +
+                "#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|e4cce7421f2843fe94915343372ba185:a55effc1eb5ccf1af1c4f09abbb1cd39\n" +
+                "http://ex.com/x.mpd\n"
+        )
+        val ch = channels.single()
+        assertEquals("clearkey", ch.drmType)
+        assertEquals(1, ch.drmKeys?.size)
+        assertEquals("e4cce7421f2843fe94915343372ba185", ch.drmKeys?.single()?.kid)
+        assertTrue(ch.hasClearKey)
+    }
+
+    @Test
+    fun `drm legacy clearkey hosted url attaches headers`() {
+        val channels = parse(
+            "#EXTINF:-1,Ch\n" +
+                "#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|https://license.example/ck|User-Agent=Test%2F1.0\n" +
+                "http://ex.com/x.mpd\n"
+        )
+        val ch = channels.single()
+        assertEquals("clearkey", ch.drmType)
+        assertEquals("https://license.example/ck", ch.drmLicenseUrl)
+        assertEquals("Test/1.0", ch.drmLicenseHeaders?.get("User-Agent"))
+        assertTrue(ch.hasClearKey)
+    }
+
+    @Test
+    fun `drm json clearkey keyids attach`() {
+        val channels = parse(
+            "#EXTINF:-1,Ch\n" +
+                "#KODIPROP:inputstream.adaptive.drm={\"org.w3.clearkey\":{\"license\":{\"keyids\":{\"aabb\":\"1122\"}}}}\n" +
+                "http://ex.com/x.mpd\n"
+        )
+        val ch = channels.single()
+        assertEquals("clearkey", ch.drmType)
+        assertEquals(1, ch.drmKeys?.size)
+    }
+
+    @Test
+    fun `drm json wins over legacy license_type`() {
+        val channels = parse(
+            "#EXTINF:-1,Ch\n" +
+                "#KODIPROP:inputstream.adaptive.license_type=clearkey\n" +
+                "#KODIPROP:inputstream.adaptive.license_key=aa:bb\n" +
+                "#KODIPROP:inputstream.adaptive.drm={\"org.w3.clearkey\":{\"license\":{\"keyids\":{\"cc\":\"dd\"}}}}\n" +
+                "http://ex.com/x.mpd\n"
+        )
+        assertEquals("cc", channels.single().drmKeys?.single()?.kid)
+    }
+
+    @Test
+    fun `clearkey data uri is kept as license url`() {
+        val channels = parse(
+            "#EXTINF:-1,Ch\n" +
+                "#KODIPROP:inputstream.adaptive.license_type=clearkey\n" +
+                "#KODIPROP:inputstream.adaptive.license_key=data:application/json;base64,eyJrZXlzIjpbXX0=\n" +
+                "http://ex.com/x.mpd\n"
+        )
+        val ch = channels.single()
+        assertEquals("clearkey", ch.drmType)
+        assertTrue(ch.drmLicenseUrl!!.startsWith("data:"))
+        assertTrue(ch.hasClearKey)
+    }
+
+    @Test
     fun `wrapped license url keeps headers body and response`() {
         val channels = parse(
             "#EXTINF:-1,Ch\n" +

@@ -835,6 +835,16 @@ class MainActivity : AppCompatActivity() {
     internal var currentEpisodeQueue: List<Channel> = emptyList()
     internal var currentEpisodeQueueIndex: Int = -1
     internal var isPlayerVisible = false
+    /** True while Find & Play is opening a source that has not produced a frame yet.
+     *
+     *  Every source in the find queue is on trial until it actually renders: a dead host, a
+     *  403'd segment or a container the player cannot parse is a rejected candidate, not a
+     *  playback failure the viewer needs to hear about. While this is set, the player's own
+     *  error handling (retries, version failover, the "Playback error" toast and the
+     *  external-player offer) stays out of the way - [com.lumora.StreamResolver] owns the
+     *  attempt and advances to the next source silently. Cleared when a frame arrives or when
+     *  the find gives up. */
+    internal var findPlaybackTrialActive = false
     /** Set once the "channel offline" toast has been shown for the current black-frame
      *  outage, so the watchdog can keep sampling without repeating it. Cleared by the first
      *  frame that isn't black (see MainActivityPlayer's black-frame check). */

@@ -852,7 +852,7 @@ button:active{background:#1565c0}
 <label>Name (optional)</label>
 <input name="name" placeholder="My guide">
 <label>XMLTV EPG URL</label>
-<input name="epgUrl" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://example.com/guide.xml.gz" required>
+<input name="epgUrl" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://example.com/guide.xml.gz or .xml.xz" required>
 <div class="hint">The same URL your provider gave you. .xml and .xml.gz are both fine.</div>
 <button type="submit">Send to TV</button>
 </form>

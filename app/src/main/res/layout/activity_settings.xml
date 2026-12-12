@@ -372,6 +372,47 @@
                     android:textSize="@dimen/settings_text_body"
                     android:visibility="gone" />
 
+                <!-- Public playlists: the freely published M3U files iptv-org keeps for
+                     every market and genre, one press to add - no login, no credentials,
+                     nothing taken from anybody. See PublicPlaylistCatalog. Lives inside
+                     the list section so it collapses with it while the add/edit form is
+                     open (the same reason the list itself does). -->
+                <LinearLayout
+                    android:id="@+id/settingsIptvPublicPlaylists"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/settings_gap_xl"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/sett_public_playlists"
+                        style="@style/TextAppearance.Lumora.SettingsGroupLabel" />
+
+                    <LinearLayout
+                        android:id="@+id/settingsIptvPublicPlaylistList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/settings_gap_m"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:divider="@drawable/divider_settings_line"
+                        android:orientation="vertical"
+                        android:showDividers="middle" />
+
+                    <TextView
+                        android:id="@+id/settingsIptvPublicPlaylistCaption"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/settings_gap_s"
+                        android:text="@string/sett_public_playlists_caption"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/settings_text_caption" />
+                </LinearLayout>
+
                 </LinearLayout>
 
                 <LinearLayout

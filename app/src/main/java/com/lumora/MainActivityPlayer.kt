@@ -486,6 +486,15 @@ internal fun MainActivity.setupPlayerControls() {
                 "error",
                 "${error.errorCodeName} on ${nowPlayingChannel?.name}: ${error.cause?.message ?: error.message}"
             )
+            // A Find & Play source that failed is a discarded candidate, not a playback
+            // failure. The resolver's own listener advances the queue and keeps the "trying"
+            // UI up; showing this error here would pop "Playback error" and the external-player
+            // offer over a search that is still going to find something that plays.
+            if (findPlaybackTrialActive) {
+                binding.bufferingSpinner.visibility = View.GONE
+                resetStallTracking()
+                return
+            }
             // A panel that died after the scan found it fails every one of its channels this way
             // (an HTTP status or a refused connection), and the user deserves to hear "that
             // provider is gone" once rather than "channel offline" per click - see the helper.
@@ -723,11 +732,20 @@ internal fun MainActivity.showPlayerFor(
      *  They replace one copy of the title that is already playing, so the failed-version
      *  walk must survive the hand-off or the next failure can bounce straight back to the
      *  copy it just left behind. */
-    preserveFailoverState: Boolean = false
+    preserveFailoverState: Boolean = false,
+    /** True only from [com.lumora.StreamResolver]: this source is a Find & Play candidate
+     *  that has not proved itself yet. Any other playback start clears the trial state, so a
+     *  source the resolver abandoned can never mute the error handling of what plays next. */
+    findTrial: Boolean = false
 ) {
     // Playing something from the browse screen supersedes a pending multiview add: the
     // panes that were waiting behind it are stopped and nothing is coming back for them.
     if (isMultiviewAddMode) abandonMultiviewAddMode()
+    // A trial belongs to the resolver call that opened it. Any other play clears it: a find
+    // the viewer walked away from must not keep the player's error handling muted over the
+    // title they started next.
+    findPlaybackTrialActive = findTrial
+    if (!findTrial) binding.findTrialOverlay.visibility = View.GONE
     // The copy this call is replacing - captured before nowPlayingChannel is overwritten
     // below. Version-switch callers set preserveFailoverState and pass resumeFromMs.
     val replacedChannel = nowPlayingChannel
@@ -1688,9 +1706,44 @@ internal fun MainActivity.updatePlayerClock() {
 /** The end of the line: every internal recovery is spent, so the stream is handed to whatever
  *  other player the device has rather than leaving a dead screen behind a two-word toast. */
 internal fun MainActivity.showPlaybackFailed(reason: String) {
+    // A find trial has already retired this source; the next candidate is being opened and the
+    // resolver reports the outcome once, at the end. See findPlaybackTrialActive.
+    if (findPlaybackTrialActive) return
     binding.bufferingSpinner.visibility = View.GONE
     Toast.makeText(this, getString(R.string.play_playback_error), Toast.LENGTH_SHORT).show()
     suggestExternalPlayer(reason)
+}
+
+/** Ends a trial that never played (a new candidate is about to start, or the find gave up). */
+internal fun MainActivity.finishFindPlaybackTrial() {
+    findPlaybackTrialActive = false
+    binding.findTrialOverlay.visibility = View.GONE
+}
+
+/**
+ * A Find & Play source has produced a frame: it is real playback now, so the ordinary error
+ * handling, retry ladders and quality watchdogs apply from here on.
+ *
+ * The audio-decodability check is re-run because it is suppressed during the trial: a source
+ * that renders picture but has no decodable audio should still get the external-player offer,
+ * but only once it is confirmed as the stream being watched - not while it might be one of ten
+ * candidates about to be abandoned.
+ */
+internal fun MainActivity.confirmFindPlaybackTrial() {
+    if (!findPlaybackTrialActive) return
+    findPlaybackTrialActive = false
+    binding.findTrialOverlay.visibility = View.GONE
+    // The quality watchdog kept itself armed while the trial was parked (its tick returns early
+    // under the flag), so only the startup noise is dropped here. Its timer is not restarted:
+    // that would zero the video height the blur check already learned from this stream.
+    droppedFrameEvents.clear()
+    blurStreak = 0
+    checkForUndecodableAudio(playerManager.getExoPlayer().currentTracks)
+    // Held back during the trial, because a "Resume playback?" prompt over a candidate that is
+    // about to be abandoned is one more interruption before anything has played. The stream is
+    // confirmed now, so this is where the question belongs - unless the audio check just raised
+    // its own offer, since two dialogs for one stream is worse than either alone.
+    if (externalPlayerDialog?.isShowing != true) maybeShowResumePrompt()
 }
 
 /** Swaps playback to an arbitrary version within the current channel's merged quality/source
@@ -1705,6 +1758,10 @@ internal fun MainActivity.showPlaybackFailed(reason: String) {
  *  straight to "no other versions" instead of getting the retry every fresh tune gets. */
 internal fun MainActivity.switchToVersionIndex(index: Int, message: String? = null, manual: Boolean = false) {
     if (index !in currentVersionGroup.indices) return
+    // A chosen version supersedes a find that is still opening candidates: this is deliberate
+    // playback the viewer picked, not a trial, so its errors must be reported normally.
+    findPlaybackTrialActive = false
+    binding.findTrialOverlay.visibility = View.GONE
     currentVersionIndex = index
     val next = currentVersionGroup[index]
     com.lumora.diagnostics.SessionLog.event("failover", "switching to ${next.name}")
@@ -2405,6 +2462,10 @@ internal fun MainActivity.checkVodPlaybackQuality() {
     val playing = nowPlayingChannel
     if (playing == null || playing.mediaType == MediaType.LIVE || !isPlayerVisible) return
     mainHandler.postDelayed(vodQualityCheckRunnable, VOD_QUALITY_CHECK_INTERVAL_MS)
+    // A candidate that has not rendered yet is not being judged for quality: switching it for
+    // "frames dropping" during its own startup, or popping the switch toast over the find
+    // dialog, is noise for a source that may not be the one that plays.
+    if (findPlaybackTrialActive) return
     // Paused/seeking playback drops frames and reports stale sizes; the grace window covers
     // the first seconds of a stream, where a decoder still settling drops frames it will
     // never drop again.
@@ -2818,6 +2879,9 @@ internal fun MainActivity.checkForPreviewBlackFrame() {
  *  position playback just wrote. */
 internal fun MainActivity.maybeShowResumePrompt() {
     if (resumePromptShown) return
+    // A Find & Play candidate has not proved itself yet; the prompt is re-run once one does
+    // (see confirmFindPlaybackTrial), so it answers about the stream that is actually watched.
+    if (findPlaybackTrialActive) return
     val channel = nowPlayingChannel ?: return
     // An auto-advanced episode should just start from its beginning - no resume
     // question. Consume the suppression either way so it never leaks into a later,
@@ -2831,6 +2895,15 @@ internal fun MainActivity.maybeShowResumePrompt() {
     if (channel.mediaType == MediaType.LIVE) return
     val key = channel.id.ifBlank { channel.url }
     val saved = PlaybackPositionStore.get(this, key) ?: return
+    // A percentage-only entry (Trakt's cross-device progress) has no position until the
+    // stream's runtime is known. If this READY arrived before the duration did, leave the
+    // question unanswered rather than consuming it - the next READY asks again with a usable
+    // number. Without this, a Find & Play source confirmed at its first frame could swallow
+    // the resume point for the whole session.
+    if (saved.progressPercent != null && saved.positionMs <= 0L && playerManager.duration <= 0L) {
+        resumePromptShown = false
+        return
+    }
     if (saved.isNearComplete) return
     // A position another device left is a percentage, and the stream's own runtime is what
     // turns it back into milliseconds - which is only known now the media is open. This is
@@ -2971,6 +3044,11 @@ internal fun MainActivity.hidePlayer(restorePreview: Boolean = true) {
     // event, so lastFocusedLiveChannel is null and the preview pane came back blank.
     val wasPlaying = nowPlayingChannel?.takeIf { it.mediaType == MediaType.LIVE }
     isPlayerVisible = false
+    // Backing out of a find trial leaves no resolver-owned UI behind: the search may still be
+    // running, but the player is gone and nothing may pop a trial line or a source error over
+    // whatever screen the user returned to.
+    findPlaybackTrialActive = false
+    binding.findTrialOverlay.visibility = View.GONE
     nowPlayingChannel = null
     clearPlayerEpg()
     binding.playerLayout.visibility = View.GONE

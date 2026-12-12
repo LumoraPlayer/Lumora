@@ -54,6 +54,10 @@ abstract class TmdbIdProvider : Provider {
         val label: String,
         val quality: String = "Auto",
         val headers: Map<String, String> = emptyMap(),
+        /** The site's own format word, when it knows better than the URL does ("dash", "mp4"). */
+        val type: String? = null,
+        /** Subtitle files that belong to this exact stream, when the site hands them out. */
+        val subtitles: List<Video.Subtitle> = emptyList(),
     )
 
     private val catalogue: Provider by lazy { TmdbProvider("en") }
@@ -129,8 +133,9 @@ abstract class TmdbIdProvider : Provider {
             ).apply {
                 video = Video(
                     source = stream.url,
+                    subtitles = stream.subtitles,
                     headers = stream.headers.ifEmpty { null },
-                    type = if (stream.url.contains(".m3u8", ignoreCase = true)) "hls" else null,
+                    type = stream.type ?: if (stream.url.contains(".m3u8", ignoreCase = true)) "hls" else null,
                 )
             }
         }
@@ -204,6 +209,34 @@ abstract class TmdbIdProvider : Provider {
         val call = client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build().newCall(builder.build())
         call.execute().use { response ->
             HttpResponse(response.code, response.headers, response.body?.string().orEmpty())
+        }
+    }
+
+    protected class BinaryResponse(val code: Int, val headers: okhttp3.Headers, val body: ByteArray)
+
+    /**
+     * A request whose answer is bytes, not text. Only the sources that seal their payloads need
+     * this: a body that is read as a String first loses the bytes a cipher expects.
+     */
+    protected suspend fun fetchBytes(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        timeoutMs: Long = 15_000,
+    ): BinaryResponse = withContext(Dispatchers.IO) {
+        val parsed = url.toHttpUrlOrNull() ?: throw IOException("Bad URL: $url")
+        val builder = Request.Builder().url(parsed)
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        val payload: RequestBody? = body?.toRequestBody(null)
+        when (method.uppercase()) {
+            "POST" -> builder.post(payload ?: EMPTY_BODY)
+            "HEAD" -> builder.head()
+            else -> builder.get()
+        }
+        val call = client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build().newCall(builder.build())
+        call.execute().use { response ->
+            BinaryResponse(response.code, response.headers, response.body?.bytes() ?: ByteArray(0))
         }
     }
 

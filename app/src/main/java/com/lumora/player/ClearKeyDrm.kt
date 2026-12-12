@@ -28,21 +28,34 @@ object ClearKeyDrm {
         val licenseUrl: String? = null,
         val licenseHeaders: Map<String, String> = emptyMap(),
         val postData: String? = null,
-        val licenseResponse: String? = null
+        val licenseResponse: String? = null,
+        /** Inline license response decoded from a ClearKey `data:` URI, if any. */
+        val licenseData: ByteArray? = null
     ) {
         val useStaticKeys: Boolean get() = keys.isNotEmpty()
-        val useHostedLicense: Boolean get() = !useStaticKeys && !licenseUrl.isNullOrBlank()
+        val useLicenseData: Boolean get() = !useStaticKeys && licenseData?.isNotEmpty() == true
+        val useHostedLicense: Boolean
+            get() = !useStaticKeys && !useLicenseData && !licenseUrl.isNullOrBlank()
     }
 
     fun fromChannel(channel: Channel): PlaybackDrm? {
         if (channel.drmType != "clearkey") return null
         if (channel.drmKeys.isNullOrEmpty() && channel.drmLicenseUrl.isNullOrBlank()) return null
+        // Kodi also accepts `data:application/json;base64,...` in place of a license URL.
+        // Decode it here so the manager can answer the CDM locally instead of trying HTTP.
+        val inlineUri = channel.drmLicenseUrl
+            ?.takeIf { it.startsWith("data:", ignoreCase = true) }
+        val inline = inlineUri?.let(::decodeDataUri)
         return PlaybackDrm(
             keys = channel.drmKeys.orEmpty(),
-            licenseUrl = channel.drmLicenseUrl,
+            // A malformed data: URI must not fall through to the HTTP callback - it is not a
+            // network URL. With no keys and no usable response the manager stays absent and
+            // the existing unsupported-ClearKey report explains why.
+            licenseUrl = channel.drmLicenseUrl?.takeUnless { inlineUri != null },
             licenseHeaders = channel.drmLicenseHeaders.orEmpty(),
             postData = channel.drmPostData,
-            licenseResponse = channel.drmLicenseResponse
+            licenseResponse = channel.drmLicenseResponse,
+            licenseData = inline
         )
     }
 
@@ -78,11 +91,23 @@ object ClearKeyDrm {
         drm: PlaybackDrm?,
         licenseHttpFactory: androidx.media3.datasource.DataSource.Factory? = null
     ): DrmBuildResult {
-        if (drm == null || (!drm.useStaticKeys && !drm.useHostedLicense)) return DrmBuildResult.Absent
+        if (drm == null || (!drm.useStaticKeys && !drm.useLicenseData && !drm.useHostedLicense)) {
+            return DrmBuildResult.Absent
+        }
         return try {
             if (drm.useStaticKeys) {
                 val jwk = buildJwkJson(drm.keys)
                 val callback = LocalMediaDrmCallback(jwk.toByteArray(Charsets.UTF_8))
+                val manager = DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setMultiSession(true)
+                    .build(callback)
+                DrmBuildResult.Ready(manager)
+            } else if (drm.useLicenseData) {
+                // Inline ClearKey JSON from a `data:` URI: same local callback as static keys,
+                // only the response is already a full license document rather than a JWK we
+                // built from kid/key pairs.
+                val callback = LocalMediaDrmCallback(checkNotNull(drm.licenseData))
                 val manager = DefaultDrmSessionManager.Builder()
                     .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
                     .setMultiSession(true)
@@ -142,6 +167,21 @@ object ClearKeyDrm {
         if (q >= 0) end = minOf(end, q)
         if (f >= 0) end = minOf(end, f)
         return url.substring(0, end)
+    }
+
+    /**
+     * Decodes Kodi's ClearKey license `data:` URI:
+     * `data:application/json;base64,<base64 license JSON>`. Returns null for anything else
+     * (a missing comma, a non-base64 data URI, or invalid base64), which lets the caller fall
+     * back to the normal hosted-license path instead of guessing.
+     */
+    fun decodeDataUri(uri: String): ByteArray? {
+        if (!uri.startsWith("data:", ignoreCase = true)) return null
+        val comma = uri.indexOf(',')
+        if (comma < 0) return null
+        val metadata = uri.substring(5, comma)
+        if (metadata.split(';').none { it.equals("base64", ignoreCase = true) }) return null
+        return Base64Url.decode(uri.substring(comma + 1))
     }
 
     /**
@@ -205,5 +245,43 @@ internal object Base64Url {
             i += 3
         }
         return out.toString()
+    }
+
+    /**
+     * Decodes standard or URL-safe base64, padding optional. Returns null for invalid input.
+     * Hand-written for the same reason as the encoder: no android.util.Base64 (stubbed in
+     * plain JUnit) and no java.util.Base64 (API 26+, minSdk is 25).
+     */
+    fun decode(text: String): ByteArray? {
+        val clean = text.filterNot { it.isWhitespace() }
+        if (clean.isEmpty()) return ByteArray(0)
+        val out = ByteArray(clean.length * 3 / 4 + 3)
+        var buffer = 0
+        var bits = 0
+        var length = 0
+        for (c in clean) {
+            if (c == '=') break
+            val value = indexOf(c)
+            if (value < 0) return null
+            buffer = (buffer shl 6) or value
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out[length++] = (buffer shr bits).toByte()
+            }
+        }
+        // A single dangling base64 character cannot encode a byte; more than one is malformed.
+        if (bits >= 6) return null
+        return out.copyOf(length)
+    }
+
+    private fun indexOf(c: Char): Int {
+        val index = ALPHABET.indexOf(c)
+        if (index >= 0) return index
+        return when (c) {
+            '+' -> 62
+            '/' -> 63
+            else -> -1
+        }
     }
 }

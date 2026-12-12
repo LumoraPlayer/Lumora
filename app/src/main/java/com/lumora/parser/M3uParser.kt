@@ -384,41 +384,55 @@ object M3uParser {
         }
         streamHeaders.putAll(urlSuffixHeaders)
 
-        // DRM: license_type + license_key (+ license_data / manifest_type companions).
-        val licenseTypeRaw = KodiProps.lookup(kodiProps, "inputstream.adaptive.license_type")?.trim()?.lowercase()
+        // DRM: the current ISA properties (`drm` / `drm_legacy`) first, then the old
+        // license_type + license_key pair they replaced. The M3U parser maps both onto the
+        // same Channel fields, so the player keeps one playback path.
         var drmType: String? = null
         var drmKeys: List<com.lumora.model.DrmKey>? = null
         var drmLicenseUrl: String? = null
         var drmLicenseHeaders: Map<String, String>? = null
         var drmPostData: String? = null
         var drmLicenseResponse: String? = null
-        if (!licenseTypeRaw.isNullOrEmpty()) {
-            drmType = licenseTypeRaw
-            if (KodiProps.isClearKeyLicenseType(licenseTypeRaw)) {
-                drmType = "clearkey"
-                KodiProps.lookup(kodiProps, "inputstream.adaptive.license_key")?.let { rawKey ->
-                    when (val parsed = KodiProps.parseClearKeyLicense(rawKey)) {
-                        is KodiProps.LicenseKeyParse.StaticKeys ->
-                            drmKeys = parsed.keys.takeIf { it.isNotEmpty() }
-                        is KodiProps.LicenseKeyParse.LicenseUrl ->
-                            drmLicenseUrl = parsed.url
-                        is KodiProps.LicenseKeyParse.WrappedLicense -> {
-                            drmLicenseUrl = parsed.url
-                            drmLicenseHeaders = parsed.headers.takeIf { it.isNotEmpty() }
-                            drmPostData = parsed.postData
-                            drmLicenseResponse = parsed.response
+        val modernDrm = KodiDrm.fromProps(kodiProps)
+        if (modernDrm != null) {
+            drmType = modernDrm.keySystem
+            drmKeys = modernDrm.keyIds.takeIf { it.isNotEmpty() }
+            drmLicenseUrl = modernDrm.licenseUrl
+            drmLicenseHeaders = modernDrm.licenseHeaders.takeIf { it.isNotEmpty() }
+            drmPostData = modernDrm.postData
+            drmLicenseResponse = modernDrm.licenseResponse
+        } else {
+            val licenseTypeRaw = KodiProps.lookup(kodiProps, "inputstream.adaptive.license_type")?.trim()?.lowercase()
+            if (!licenseTypeRaw.isNullOrEmpty()) {
+                drmType = licenseTypeRaw
+                if (KodiProps.isClearKeyLicenseType(licenseTypeRaw)) {
+                    drmType = "clearkey"
+                    KodiProps.lookup(kodiProps, "inputstream.adaptive.license_key")?.let { rawKey ->
+                        when (val parsed = KodiProps.parseClearKeyLicense(rawKey)) {
+                            is KodiProps.LicenseKeyParse.StaticKeys ->
+                                drmKeys = parsed.keys.takeIf { it.isNotEmpty() }
+                            is KodiProps.LicenseKeyParse.LicenseUrl ->
+                                drmLicenseUrl = parsed.url
+                            is KodiProps.LicenseKeyParse.LicenseData ->
+                                drmLicenseUrl = parsed.uri
+                            is KodiProps.LicenseKeyParse.WrappedLicense -> {
+                                drmLicenseUrl = parsed.url
+                                drmLicenseHeaders = parsed.headers.takeIf { it.isNotEmpty() }
+                                drmPostData = parsed.postData
+                                drmLicenseResponse = parsed.response
+                            }
+                            KodiProps.LicenseKeyParse.Empty -> Unit
                         }
-                        KodiProps.LicenseKeyParse.Empty -> Unit
                     }
-                }
-            } else {
-                // Widevine/PlayReady: detect and keep (report rather than silently fail);
-                // a hosted license URL still goes to drmLicenseUrl for phase 2.
-                KodiProps.lookup(kodiProps, "inputstream.adaptive.license_key")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawKey ->
-                    if (rawKey.startsWith("http://", ignoreCase = true) ||
-                        rawKey.startsWith("https://", ignoreCase = true)
-                    ) {
-                        drmLicenseUrl = rawKey.substringBefore('|').trim()
+                } else {
+                    // Widevine/PlayReady: detect and keep (report rather than silently fail);
+                    // a hosted license URL still goes to drmLicenseUrl for phase 2.
+                    KodiProps.lookup(kodiProps, "inputstream.adaptive.license_key")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawKey ->
+                        if (rawKey.startsWith("http://", ignoreCase = true) ||
+                            rawKey.startsWith("https://", ignoreCase = true)
+                        ) {
+                            drmLicenseUrl = rawKey.substringBefore('|').trim()
+                        }
                     }
                 }
             }

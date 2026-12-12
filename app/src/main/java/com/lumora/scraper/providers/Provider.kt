@@ -65,12 +65,12 @@ interface Provider {
             // They are ordinary scraper sources: Find Stream asks TMDB for the title, then the
             // site for its streams - see TmdbIdProvider.
             //
-            // The order follows the reference source list's own order, which is the order its
-            // player tries them in (it is sequential there, and the first source that plays
-            // wins). Lumora's finder is concurrent with eight slots and stops launching once
-            // four sources answer, so this registry order is what decides who gets those slots.
-            // Keeping the reference order is therefore the only way to make Find & Play prefer
-            // the same sources it does.
+            // The reference list's own order, source for source: its player is sequential and the first
+            // source that plays wins, so this is the priority list. Lumora's finder is
+            // concurrent with eight slots and stops launching once four sources answer, so the
+            // order still decides who gets those slots - keeping it is what makes Find & Play
+            // prefer the same sources the reference does.
+            CinejoyProvider to ProviderSupport(movies = true, tvShows = true),
             CnoProvider to ProviderSupport(movies = true, tvShows = true),
             VidUpProvider to ProviderSupport(movies = true, tvShows = true),
             OneOneFourSevenSevenProvider to ProviderSupport(movies = true, tvShows = true),
@@ -79,17 +79,28 @@ interface Provider {
             RiveStreamProvider to ProviderSupport(movies = true, tvShows = true),
             ThreeEyedRavenProvider to ProviderSupport(movies = true, tvShows = true),
             VidLuxProvider to ProviderSupport(movies = true, tvShows = true),
+            VidlyProvider to ProviderSupport(movies = true, tvShows = true),
             PurStreamProvider to ProviderSupport(movies = true, tvShows = true),
+            FSOnlineProvider to ProviderSupport(movies = true, tvShows = true),
+            CastleProvider to ProviderSupport(movies = true, tvShows = true),
+            NetPlayzProvider to ProviderSupport(movies = true, tvShows = true),
+            MeowTvProvider to ProviderSupport(movies = true, tvShows = true),
+            CinemaArmyProvider to ProviderSupport(movies = true, tvShows = true),
+            VidZeeProvider to ProviderSupport(movies = true, tvShows = true),
+            YaStreamProvider to ProviderSupport(movies = true, tvShows = true),
             LookMovieProvider to ProviderSupport(movies = true, tvShows = true),
             VidCoreProvider to ProviderSupport(movies = true, tvShows = true),
             CineBrosProvider to ProviderSupport(movies = true, tvShows = true),
             ThugTvProvider to ProviderSupport(movies = true, tvShows = true),
             FrameXProvider to ProviderSupport(movies = true, tvShows = true),
+            LMScriptProvider to ProviderSupport(movies = true, tvShows = false),
+            VidQueenProvider to ProviderSupport(movies = true, tvShows = false),
             WatchOutProvider to ProviderSupport(movies = false, tvShows = true),
             VidSparkProvider to ProviderSupport(movies = true, tvShows = true),
             WillowProvider to ProviderSupport(movies = true, tvShows = true),
             TrendiMoviesProvider to ProviderSupport(movies = true, tvShows = true),
             VidVaultProvider to ProviderSupport(movies = true, tvShows = true),
+            TorrentioProvider to ProviderSupport(movies = true, tvShows = true),
             BraFlixProvider to ProviderSupport(movies = true, tvShows = true),
             MovieBoxProvider to ProviderSupport(movies = true, tvShows = true),
             VixSrcProvider to ProviderSupport(movies = true, tvShows = true),
@@ -98,7 +109,37 @@ interface Provider {
             AniZoneProvider to ProviderSupport(movies = true, tvShows = true),
             AnvProvider to ProviderSupport(movies = true, tvShows = true),
             Anime123Provider to ProviderSupport(movies = false, tvShows = true),
+            HexaProvider to ProviderSupport(movies = true, tvShows = true),
+            CineSrcProvider to ProviderSupport(movies = true, tvShows = true),
             MappleProvider to ProviderSupport(movies = true, tvShows = true),
+            StreamRipProvider to ProviderSupport(movies = true, tvShows = true),
+            RivoProvider to ProviderSupport(movies = true, tvShows = true),
+            VidRockProvider to ProviderSupport(movies = true, tvShows = true),
+            MoveNerdsProvider to ProviderSupport(movies = true, tvShows = true),
+            IQSmartProvider to ProviderSupport(movies = true, tvShows = true),
+            FireflixProvider to ProviderSupport(movies = true, tvShows = true),
+            NetMirrorProvider to ProviderSupport(movies = true, tvShows = true),
+            SheguProvider to ProviderSupport(movies = true, tvShows = true),
+            MoflixProvider to ProviderSupport(movies = true, tvShows = true),
+            FilmpalastProvider to ProviderSupport(movies = true, tvShows = true),
+            InsertUnitProvider to ProviderSupport(movies = true, tvShows = true),
+            BikiniFlixProvider to ProviderSupport(movies = true, tvShows = true),
+            FourMoviesProvider to ProviderSupport(movies = true, tvShows = true),
+            HdhubProvider to ProviderSupport(movies = true, tvShows = true),
+            CinezoProvider to ProviderSupport(movies = true, tvShows = true),
+            CynevaProvider to ProviderSupport(movies = true, tvShows = true),
+            StreamlyFunProvider to ProviderSupport(movies = true, tvShows = true),
+            ReeFlixProvider to ProviderSupport(movies = true, tvShows = true),
+            Play4uProvider to ProviderSupport(movies = true, tvShows = true),
+            CinemaOSProvider to ProviderSupport(movies = true, tvShows = true),
+            VidyProvider to ProviderSupport(movies = true, tvShows = true),
+            XPassProvider to ProviderSupport(movies = true, tvShows = true),
+            FusionMoviesProvider to ProviderSupport(movies = true, tvShows = true),
+            HicineProvider to ProviderSupport(movies = true, tvShows = true),
+            FourKHDHubProvider to ProviderSupport(movies = true, tvShows = true),
+            VegamoviesProvider to ProviderSupport(movies = true, tvShows = true),
+            SubSLProvider to ProviderSupport(movies = true, tvShows = true),
+            TattooinProvider to ProviderSupport(movies = true, tvShows = true),
 
             SflixProvider to ProviderSupport(movies = true, tvShows = true),
             FanpelisProvider to ProviderSupport(movies = true, tvShows = true),

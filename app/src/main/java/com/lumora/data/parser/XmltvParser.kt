@@ -98,7 +98,7 @@ object XmltvParser {
         val wantedIds = keepChannelIds?.let { HashSet(it) }
 
         val raw = if (inputStream.markSupported()) inputStream else java.io.BufferedInputStream(inputStream, 64 * 1024)
-        val stream = gunzipIfNeeded(raw)
+        val stream = decompressIfNeeded(raw)
 
         val factory = XmlPullParserFactory.newInstance()
         val parser = factory.newPullParser()
@@ -328,21 +328,45 @@ object XmltvParser {
     }
 
     /**
-     * Wraps [raw] in a [java.util.zip.GZIPInputStream] when its first two bytes are the gzip
-     * magic (0x1f 0x8b), otherwise returns it untouched.
+     * Wraps [raw] in a gzip or XZ decoder when its magic bytes say so, otherwise returns it
+     * untouched.
      *
-     * Sniffing the bytes rather than trusting the URL's ".gz" catches both halves of what real
-     * feeds do: a `.gz` file the HTTP layer never decoded (GitHub's raw host serves one as
-     * `application/octet-stream`, with no Content-Encoding for OkHttp to act on), and a plain
-     * XMLTV body served from a URL that happens to end in `.gz`.
+     * Sniffing the bytes rather than trusting the URL's extension catches both halves of what
+     * real feeds do: a compressed file the HTTP layer never decoded (GitHub's raw host serves
+     * `.gz` as `application/octet-stream`, with no `Content-Encoding` for OkHttp to act on),
+     * and a plain XMLTV body served from a URL that happens to end in `.gz`/`.xz`. XZ feeds
+     * are published the same way; OkHttp has no XZ support at all, so the bytes are what
+     * decide.
+     *
+     * `internal` (rather than private) so the magic sniffing and both decoders can be unit
+     * tested without going through `XmlPullParserFactory`, which is stubbed in local tests.
      */
-    private fun gunzipIfNeeded(raw: InputStream): InputStream {
-        raw.mark(2)
-        val first = raw.read()
-        val second = raw.read()
-        raw.reset()
-        val isGzip = first == 0x1f && second == 0x8b
-        return if (isGzip) java.util.zip.GZIPInputStream(raw, 64 * 1024) else raw
+    internal fun decompressIfNeeded(raw: InputStream): InputStream {
+        // Always buffered: the magic sniff has to mark six bytes and reset even when the
+        // caller's stream supports mark but not that far ahead, and the XML pull parser reads
+        // in small chunks anyway.
+        val markBuffer = java.io.BufferedInputStream(raw, 64 * 1024)
+        markBuffer.mark(6)
+        val head = ByteArray(6)
+        var read = 0
+        while (read < head.size) {
+            val n = markBuffer.read(head, read, head.size - read)
+            if (n <= 0) break
+            read += n
+        }
+        markBuffer.reset()
+        val isGzip = read >= 2 && head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte()
+        val isXz = read >= 6 &&
+            head[0] == 0xFD.toByte() && head[1] == 0x37.toByte() && head[2] == 0x7A.toByte() &&
+            head[3] == 0x58.toByte() && head[4] == 0x5A.toByte() && head[5] == 0x00.toByte()
+        return when {
+            isGzip -> java.util.zip.GZIPInputStream(markBuffer, 64 * 1024)
+            // 64 MiB decoder memory limit (the constructor takes KiB): a guide is read on TV
+            // sticks, and the limit keeps a malformed or hostile .xz header from asking for a
+            // dictionary bigger than the device can allocate.
+            isXz -> org.tukaani.xz.XZInputStream(markBuffer, 64 * 1024)
+            else -> markBuffer
+        }
     }
 
     /**

@@ -53,6 +53,42 @@ class ClearKeyJwkTest {
     }
 
     @Test
+    fun `base64 decoder accepts standard url-safe and padding`() {
+        assertEquals("hello", String(Base64Url.decode("aGVsbG8=")!!))
+        assertEquals("hello", String(Base64Url.decode("aGVsbG8")!!))
+        // URL-safe characters, and whitespace from wrapped M3U values.
+        assertEquals("ÿ", String(Base64Url.decode("_w")!!, Charsets.ISO_8859_1))
+        assertEquals("hello", String(Base64Url.decode("aGVs bG8=")!!))
+        assertEquals(null, Base64Url.decode("a"))
+        assertEquals(null, Base64Url.decode("not base64!!"))
+    }
+
+    @Test
+    fun `clearkey data uri decodes license json`() {
+        val json = """{"keys":[],"type":"temporary"}"""
+        val encoded = ClearKeyDrm.bytesToBase64UrlUnpadded(json.toByteArray())
+        assertEquals(json, String(ClearKeyDrm.decodeDataUri("data:application/json;base64,$encoded")!!))
+        assertEquals(null, ClearKeyDrm.decodeDataUri("data:application/json,$json"))
+        assertEquals(null, ClearKeyDrm.decodeDataUri("https://license.example/ck"))
+    }
+
+    @Test
+    fun `channel data uri becomes inline license response`() {
+        val json = """{"keys":[],"type":"temporary"}"""
+        val encoded = ClearKeyDrm.bytesToBase64UrlUnpadded(json.toByteArray())
+        val channel = com.lumora.model.Channel(
+            name = "Ch",
+            url = "https://ex.com/x.mpd",
+            drmType = "clearkey",
+            drmLicenseUrl = "data:application/json;base64,$encoded"
+        )
+        val drm = ClearKeyDrm.fromChannel(channel)!!
+        assertTrue(drm.useLicenseData)
+        assertFalse(drm.useHostedLicense)
+        assertEquals(json, String(drm.licenseData!!))
+    }
+
+    @Test
     fun `manifest hint maps to mpd mime`() {
         assertEquals(
             androidx.media3.common.MimeTypes.APPLICATION_MPD,

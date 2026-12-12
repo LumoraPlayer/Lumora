@@ -32,6 +32,7 @@ import com.lumora.model.MediaType
 import com.lumora.data.IptvProviderStore
 import com.lumora.data.ProviderStatus
 import com.lumora.data.ProviderStatusProbe
+import com.lumora.data.PublicPlaylistCatalog
 import com.lumora.pairing.QrPairingManager
 import com.lumora.player.PlayerManager
 import com.lumora.ui.KeyboardLanguages
@@ -2675,6 +2676,140 @@ internal fun MainActivity.showProviderSettings() {
 
     addIptvProviderButton.setOnClickListener { openIptvForm(null) }
 
+    // ── Public playlists ─────────────────────────────────────────────────────
+    // One press adds a freely published playlist (iptv-org's M3U files) as a provider:
+    // no login, no credentials, nothing taken from anybody - see PublicPlaylistCatalog.
+    // The entry that lands behaves like any M3U the user added by hand: togglable,
+    // removable, and re-fetched like the rest.
+    val publicPlaylistList = dialogView.findViewById<LinearLayout>(R.id.settingsIptvPublicPlaylistList)
+    // The playlist URLs already in the provider list, read once and kept in step - so
+    // rendering twenty rows does not re-read the provider store twenty times, and a row
+    // whose playlist is already there says "Added" instead of offering a duplicate (a
+    // second copy would be a duplicate provider, and the ingest would download the same
+    // catalogue under two ids).
+    var knownPlaylistUrls: Set<String> = IptvProviderStore.load(prefs).mapNotNull { it.url }.toSet()
+
+    /** Adds the playlist, and answers whether it did. */
+    fun addPublicPlaylist(entry: PublicPlaylistCatalog.Entry): Boolean {
+        if (entry.url in knownPlaylistUrls) {
+            Toast.makeText(
+                this,
+                getString(R.string.sett_public_playlists_exists, entry.label),
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        val config = IptvProviderConfig(
+            id = IptvProviderStore.newId(),
+            type = "m3u",
+            name = entry.label,
+            url = entry.url
+        )
+        IptvProviderStore.upsert(prefs, config)
+        knownPlaylistUrls = knownPlaylistUrls + entry.url
+        renderIptvProviderList()
+        Toast.makeText(
+            this,
+            getString(R.string.sett_public_playlists_added, entry.label),
+            Toast.LENGTH_SHORT
+        ).show()
+        // Only the new entry is fetched - a full load here would re-download every other
+        // provider's catalogue for one added source.
+        scope.launch {
+            loadAllConfiguredProviders(forceRefresh = true, only = setOf(config.id))
+        }
+        return true
+    }
+
+    /** One row for one playlist. The parent differs (the settings list, the country picker). */
+    fun publicPlaylistRow(parent: ViewGroup, entry: PublicPlaylistCatalog.Entry): View {
+        val row = layoutInflater.inflate(R.layout.item_public_playlist_row, parent, false)
+        row.findViewById<TextView>(R.id.publicPlaylistName).text = entry.label
+        row.findViewById<TextView>(R.id.publicPlaylistCaption).text = entry.caption
+        val addButton = row.findViewById<View>(R.id.publicPlaylistAddButton)
+        val addLabel = row.findViewById<TextView>(R.id.publicPlaylistAddLabel)
+        // A playlist that is already in the provider list cannot be added again, so the row
+        // says so instead of offering a tap that would do nothing.
+        if (entry.url in knownPlaylistUrls) {
+            addLabel.text = getString(R.string.plug_added)
+            addButton.isEnabled = false
+            addButton.isFocusable = false
+        }
+        addButton.setOnClickListener {
+            if (!addPublicPlaylist(entry)) return@setOnClickListener
+            addLabel.text = getString(R.string.plug_added)
+            addButton.isEnabled = false
+            addButton.isFocusable = false
+        }
+        return row
+    }
+
+    /**
+     * The full country list, fetched on demand: two hundred rows would be a wall on a TV,
+     * so the settings page shows the big markets and this opens the rest.
+     */
+    fun showCountryPicker() {
+        val density = resources.displayMetrics.density
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // The list is capped: a dialog holding two hundred rows would grow past the screen,
+        // and a ScrollView inside a dialog needs a bounded height to scroll at all.
+        val scroll = ScrollView(this)
+        val holder = FrameLayout(this).apply {
+            addView(
+                scroll,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (420 * density).toInt()
+                )
+            )
+        }
+        scroll.addView(list)
+        val dialog = LumoraDialog.Builder(this)
+            .setTitle(getString(R.string.sett_public_playlists_countries))
+            .setView(holder)
+            .setNegativeButton(getString(R.string.cancel), null)
+            .create()
+        dialog.show()
+        scope.launch {
+            val countries = PublicPlaylistCatalog.countries(BaseApplication.instance.okHttpClient)
+            if (countries.isEmpty()) {
+                Toast.makeText(
+                    this@showProviderSettings,
+                    getString(R.string.sett_public_playlists_failed),
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            for (entry in countries) {
+                list.addView(publicPlaylistRow(list, entry))
+            }
+        }
+    }
+
+    /** The rows: the markets and genres iptv-org publishes, plus the full country list. */
+    fun renderPublicPlaylists() {
+        publicPlaylistList.removeAllViews()
+        for (entry in PublicPlaylistCatalog.featured) {
+            publicPlaylistList.addView(publicPlaylistRow(publicPlaylistList, entry))
+        }
+        val moreRow = publicPlaylistRow(
+            publicPlaylistList,
+            PublicPlaylistCatalog.Entry(
+                id = "more_countries",
+                label = getString(R.string.sett_public_playlists_more),
+                caption = getString(R.string.sett_public_playlists_more_caption),
+                url = ""
+            )
+        )
+        // This row opens the picker rather than adding anything, so its button says so.
+        moreRow.findViewById<TextView>(R.id.publicPlaylistAddLabel).text =
+            getString(R.string.sett_public_playlists_browse)
+        moreRow.findViewById<View>(R.id.publicPlaylistAddButton).setOnClickListener {
+            showCountryPicker()
+        }
+        publicPlaylistList.addView(moreRow)
+    }
+
     iptvFormCancel.setOnClickListener { closeIptvForm() }
 
     /** Test connection: acts on the fields as typed, without saving. Wired here, below
@@ -2715,6 +2850,7 @@ internal fun MainActivity.showProviderSettings() {
     }
 
     renderIptvProviderList()
+    renderPublicPlaylists()
     // Exposed so the plugin-discovery pane can refresh this list after adding a provider.
     refreshIptvProviderList = { renderIptvProviderList() }
     // First run, nothing configured at all yet - the empty list + tiny "+ Add" button

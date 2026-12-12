@@ -140,6 +140,9 @@ internal fun MainActivity.chooseDefaultExternalPlayer() {
  */
 internal fun MainActivity.suggestExternalPlayer(reason: String) {
     if (!isPlayerVisible) return
+    // While Find & Play is still trying candidates, "couldn't play this" is not a verdict yet -
+    // the very next source may work. The offer is re-evaluated once one of them renders.
+    if (findPlaybackTrialActive) return
     if (!prefs.getBoolean(PREF_SUGGEST_EXTERNAL_PLAYER, true)) return
     if (externalPlayerSuggestedForStream) return
     if (playerManager.lastResolvedStream == null) return

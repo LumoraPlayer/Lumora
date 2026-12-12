@@ -110,6 +110,8 @@ object KodiProps {
         data class StaticKeys(val keys: List<DrmKey>) : LicenseKeyParse()
         /** A hosted license URL (phase 2 - played via HttpMediaDrmCallback). */
         data class LicenseUrl(val url: String) : LicenseKeyParse()
+        /** A ClearKey `data:` URI carrying the license JSON inline. */
+        data class LicenseData(val uri: String) : LicenseKeyParse()
         /** Full KODI `url|headers|body|response` wrapping (phase 2). */
         data class WrappedLicense(
             val url: String,
@@ -130,7 +132,8 @@ object KodiProps {
         val parts = value.split('|')
         val urlPart = parts.getOrNull(0)?.trim().orEmpty()
         if (!(urlPart.startsWith("http://", ignoreCase = true) ||
-                urlPart.startsWith("https://", ignoreCase = true))
+                urlPart.startsWith("https://", ignoreCase = true) ||
+                urlPart.startsWith("data:", ignoreCase = true))
         ) {
             return null
         }
@@ -158,6 +161,9 @@ object KodiProps {
         }
         if (v.startsWith("http://", ignoreCase = true) || v.startsWith("https://", ignoreCase = true)) {
             return LicenseKeyParse.LicenseUrl(v)
+        }
+        if (v.startsWith("data:", ignoreCase = true)) {
+            return LicenseKeyParse.LicenseData(v)
         }
         if (v.startsWith("{")) {
             return LicenseKeyParse.StaticKeys(parseJsonKeyMap(v))

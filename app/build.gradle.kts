@@ -255,6 +255,11 @@ dependencies {
     // wrapper is bound to the plugin sandbox's lifecycle, not callable as a bare evaluator.
     implementation("org.mozilla:rhino:1.8.0")
 
+    // XZ-compressed XMLTV guides. Some curated EPG feeds (e.g. the public M3UPT guide) are
+    // served as `.xml.xz` with no Content-Encoding, and neither OkHttp nor the platform has
+    // an XZ decoder. Pure Java, Apache-2.0.
+    implementation("org.tukaani:xz:1.9")
+
     // JSON
     implementation("com.google.code.gson:gson:2.10.1")
     // 1.6.3 is the last line compatible with Kotlin 1.9.22 - the 1.8.x releases the upstream

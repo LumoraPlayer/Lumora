@@ -110,13 +110,14 @@ data class Channel(
     // series). Playable as-is - no TMDB round trip, and it exists for plenty of titles TMDB
     // itself has no video for.
     val trailerKey: String? = null,
-    // ClearKey DRM, from M3U `#KODIPROP:inputstream.adaptive.license_type/license_key`
-    // (see parser/KodiProps.kt). Null drmType = no DRM. drmKeys carry kid/key hex as
-    // given; hex→bytes→base64url happens in the player layer (ClearKeyDrm.kt).
+    // ClearKey DRM, from M3U `#KODIPROP:inputstream.adaptive.license_type/license_key` or
+    // the newer `drm` / `drm_legacy` properties (see parser/KodiProps.kt and KodiDrm.kt).
+    // Null drmType = no DRM. drmKeys carry kid/key hex as given; hex→bytes→base64url
+    // happens in the player layer (ClearKeyDrm.kt).
     val drmType: String? = null,
     val drmKeys: List<DrmKey>? = null,
-    // Phase 2: hosted ClearKey license URL + license_data/default_kid. Parsed and kept
-    // so they are not mistaken for static keys, but not used for playback yet.
+    // Hosted ClearKey license URL, or an inline `data:application/json;base64,...` license.
+    // `drmSchemeData` carries license_data/default_kid.
     val drmLicenseUrl: String? = null,
     val drmSchemeData: String? = null,
     // MIME hint from `#KODIPROP:inputstream.adaptive.manifest_type` (mpd/dash/hls/ism).

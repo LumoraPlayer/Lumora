@@ -218,6 +218,16 @@
     <string name="your_providers">YOUR PROVIDERS</string>
     <string name="no_iptv_providers_added_yet">No IPTV providers added yet</string>
     <string name="add_provider">+ Add Provider</string>
+    <!-- Public playlists (iptv-org): freely published M3U files, added in one press. -->
+    <string name="sett_public_playlists">PUBLIC PLAYLISTS</string>
+    <string name="sett_public_playlists_caption">Free channels published for everyone to watch. One press adds one as a source - no login needed.</string>
+    <string name="sett_public_playlists_more">More countries</string>
+    <string name="sett_public_playlists_more_caption">Every country a playlist is published for</string>
+    <string name="sett_public_playlists_browse">Browse</string>
+    <string name="sett_public_playlists_countries">Countries</string>
+    <string name="sett_public_playlists_added">%1$s added</string>
+    <string name="sett_public_playlists_exists">%1$s is already in your providers</string>
+    <string name="sett_public_playlists_failed">Could not fetch the playlist list</string>
     <string name="what_kind_of_provider">What kind of provider is this?</string>
     <string name="provider_type_m3u">M3U/M3U8</string>
     <string name="playlist_link">Playlist link</string>
@@ -496,6 +506,9 @@
     <string name="scraper_opening_source">Opening %1$s\u2026</string>
     <string name="scraper_source_failed">%1$s didn\'t work \u2014 try another source</string>
     <string name="scraper_no_sources">No sources found for this title</string>
+    <!-- Only shown once every candidate a Find & Play search turned up has failed to open -
+         a single summary after the attempt, never while it is still trying sources. -->
+    <string name="scraper_no_playable_source">None of the sources found could be played. Try again in a moment.</string>
     <string name="scraper_pick_manually">Pick a source</string>
     <string name="scraper_attempt_detail">via %1$s \u00b7 attempt %2$d</string>
     <plurals name="scraper_sources_found">

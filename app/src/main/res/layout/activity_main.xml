@@ -679,7 +679,6 @@
                     android:clipToPadding="false">
 
                     <ImageView
-                        android:id="@+id/btnSearchIcon"
                         android:layout_width="20dp"
                         android:layout_height="20dp"
                         android:src="@drawable/ic_search"
@@ -875,7 +874,6 @@
                  sibling (this whole block hides the moment either exists) must never be
                  left as an implicit focus-search target. -->
             <LinearLayout
-                android:id="@+id/emptyStartupChooser"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
@@ -2291,7 +2289,6 @@
                                     android:clipToPadding="false">
 
                                     <ImageView
-                                        android:id="@+id/detailDownloadIcon"
                                         android:layout_width="20dp"
                                         android:layout_height="20dp"
                                         android:src="@android:drawable/stat_sys_download"
@@ -2458,7 +2455,6 @@
                          nothing sits beside this at all - see the chip scrollers' viewport
                          clipping below for the one thing that used to. -->
                     <LinearLayout
-                        android:id="@+id/detailBodyColumns"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:clipChildren="false"
@@ -2466,7 +2462,6 @@
                         android:orientation="horizontal">
 
                         <LinearLayout
-                            android:id="@+id/detailEpisodesColumn"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:clipChildren="false"
@@ -2790,7 +2785,6 @@
                     android:background="@color/divider" />
 
                 <TextView
-                    android:id="@+id/personCreditsLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
@@ -3091,6 +3085,45 @@
             android:indeterminate="true"
             android:indeterminateTint="@color/primary"
             android:visibility="gone" />
+
+        <!-- Find & Play source trial: which source is being opened and how far the queue has
+             got. Sits under the centered spinner, and only while a candidate is still on trial -
+             the player's own transport/error UI comes back the moment one renders. -->
+        <LinearLayout
+            android:id="@+id/findTrialOverlay"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginTop="84dp"
+            android:background="@drawable/bg_player_bottom"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="28dp"
+            android:paddingVertical="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/findTrialStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:maxWidth="420dp"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_subhead" />
+
+            <TextView
+                android:id="@+id/findTrialDetail"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:maxWidth="420dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- Numeric channel entry overlay - anchored top-center, deliberately clear of
              bufferingSpinner (dead center) so keying in a channel while the previous one
