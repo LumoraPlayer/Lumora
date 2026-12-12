@@ -19,7 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 // ── Trakt: device sign-in, scrobbling, watched sync ──
 //
@@ -973,6 +975,35 @@ internal fun MainActivity.pushExistingWatchedToTrakt(onDone: ((pushed: Int, unre
         val pushed = if (ok) movies.size + shows.values.sumOf { seasons -> seasons.values.sumOf { it.size } } else 0
         onDone?.invoke(pushed, unresolved)
     }
+}
+
+/**
+ * The launch-time Trakt pull, awaited by [loadAllConfiguredProviders] before it replaces a
+ * catalogue that needs a network refresh.
+ *
+ * The pull functions report through an `onDone` callback and launch their own work on the
+ * Activity scope, so this chains them into one suspendable sequence. It is a no-op unless an
+ * account is connected with watched sync enabled, and each pull keeps its own six-hour rate
+ * limit - on a normal launch this waits on nothing after the first one has landed.
+ *
+ * Outbox first, as everywhere else: an un-tick made offline has to reach Trakt before the pull
+ * reads the account, or the pull restores the mark this device just removed.
+ */
+internal suspend fun MainActivity.syncTraktOnLaunch() {
+    if (!isTraktSignedIn() || !TraktStore.isWatchedSyncEnabled(prefs)) return
+    android.util.Log.i("Trakt", "sync start")
+    flushTrackerOutboxNow()
+    suspend fun awaitPull(start: (() -> Unit) -> Unit) =
+        suspendCancellableCoroutine<Unit> { continuation ->
+            start { if (continuation.isActive) continuation.resume(Unit) }
+        }
+    awaitPull { done -> pullTraktWatched { done() } }
+    // Resume points match against catalogue copies, so this one is most useful once the
+    // catalogue is current; it still runs here because the pull also sweeps removals.
+    awaitPull { done -> pullTraktPlayback { done() } }
+    // Dropped shows keep another device's Up Next removal from being undone here.
+    awaitPull { done -> pullTraktDroppedShows { done() } }
+    android.util.Log.i("Trakt", "sync finished")
 }
 
 /**

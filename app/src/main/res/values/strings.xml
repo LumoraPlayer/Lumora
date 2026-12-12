@@ -501,7 +501,7 @@
     <!-- MainActivityScraper - the source picker. TMDB says what exists; the sites are asked
          only who can stream it, and hosts die often enough that failing one is routine. -->
     <string name="scraper_dialog_title">Find Stream \u2014 %1$s</string>
-    <string name="scraper_finding_sources">Finding sources\u2026</string>
+    <string name="scraper_finding_sources">Finding a source\u2026</string>
     <string name="scraper_searching_sites">Searching sites\u2026 %1$d/%2$d</string>
     <string name="scraper_opening_source">Opening %1$s\u2026</string>
     <string name="scraper_source_failed">%1$s didn\'t work \u2014 try another source</string>

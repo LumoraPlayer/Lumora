@@ -952,6 +952,8 @@ internal fun MainActivity.promptProviderRefresh() {
     dialog.show()
 }
 
+private const val TRAKT_SYNC_BEFORE_LOAD_TIMEOUT_MS = 20_000L
+
 /** The one place that loads whatever's configured+enabled across every IPTV provider
  *  (any number of them now, not just one) plus Jellyfin, and merges the result - every
  *  settings Save/Quick Connect/reload call site routes through here instead of assuming
@@ -1191,6 +1193,20 @@ internal fun MainActivity.loadAllConfiguredProviders(
                     }
                 }
             }
+        }
+
+        // A network refresh is about to replace the catalogue. Let Trakt finish first, so the
+        // tracker's state is current before the new rows land: join the launch pull if it is
+        // still running, otherwise run a rate-limited one (a no-op inside six hours). Bounded:
+        // an offline or slow tracker must not hold the provider load open; the cached paint
+        // above has already put content on screen in that case.
+        if (traktStartupSync?.isActive == true || isTraktSignedIn()) {
+            val finished = withTimeoutOrNull(TRAKT_SYNC_BEFORE_LOAD_TIMEOUT_MS) {
+                if (traktStartupSync?.isActive == true) traktStartupSync?.join()
+                else syncTraktOnLaunch()
+                true
+            } ?: false
+            if (!finished) Log.w("Trakt", "sync still running - catalogue refresh continues")
         }
 
         val combined = mutableListOf<Channel>()

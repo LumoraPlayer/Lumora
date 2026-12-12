@@ -1211,6 +1211,10 @@ class MainActivity : AppCompatActivity() {
     internal var traktResolveJob: Job? = null
     /** The running device-code sign-in, cancelled when its dialog closes. */
     internal var traktSignInJob: Job? = null
+    /** The launch-time pull. A catalogue that has to be re-fetched joins this first so the
+     *  tracker's state is current before the new rows replace the old ones (see
+     *  [loadAllConfiguredProviders]). Null when no pull was started. */
+    internal var traktStartupSync: Job? = null
 
     // ── Simkl ───────────────────────────────────
     /** Second tracker, same shape as Trakt: one client, one stored token, scrobble +
@@ -1814,6 +1818,15 @@ class MainActivity : AppCompatActivity() {
         // all until something else explicitly hides it first.
         binding.contentRow.visibility = View.GONE
         setStatus(getString(R.string.loading), visible = true)
+        // Trakt first, when it is configured: the launch-time pull starts before the provider
+        // load and a catalogue that needs a network refresh waits for it (see
+        // loadAllConfiguredProviders). The cached catalogue still paints immediately - only
+        // the re-fetch is ordered behind the sync, so watched/resume state is not replaced by
+        // a catalogue that arrived first.
+        registerTrackerNetworkCallback()
+        traktStartupSync = scope.launch { syncTraktOnLaunch() }
+        // Simkl is independent: its pull must not hold the provider catalogue open.
+        scope.launch { pullSimklWatched() }
         // Serve the cached catalog without waiting for plugin discovery: the JS-engine
         // scan of every installed script's manifest (discoverScripts) is real async work
         // that used to gate loadSavedProvider() entirely, so a warm cache still spent
@@ -1835,28 +1848,6 @@ class MainActivity : AppCompatActivity() {
         showCarDisclaimerIfProjected()
         pruneStoredEpg()
         checkAndPromptUpdate()
-        // Reconcile with Trakt once a launch. Rate-limited inside to six hours, and a no-op
-        // unless the account is connected with watched sync on, so this is a prefs read in
-        // every other case. Writes only to WatchedStore, which is keyed by title rather than
-        // by catalogue id - it does not need the catalogue to have loaded.
-        //
-        // Cached writes are replayed *before* any pull reads the account. An un-tick made
-        // offline is still only in the outbox; a pull that ran first would read the remote mark
-        // and restore it here, and the next push would put it straight back.
-        registerTrackerNetworkCallback()
-        scope.launch {
-            flushTrackerOutboxNow()
-            pullTraktWatched()
-            // Simkl's pull runs beside Trakt's; both no-op unless signed in with watched sync on.
-            pullSimklWatched()
-            // Trakt's resume list - what another device left half-watched. This is what fills
-            // Continue Watching on a second TV; the watched pull above only knows what was
-            // *finished*, which is Up Next's business rather than this row's.
-            pullTraktPlayback()
-            // Trakt's dropped-show list - an Up Next removal made on another device. Without it
-            // that device kept offering the show and a new play there undid the drop.
-            pullTraktDroppedShows()
-        }
 
         // Downloads are a mobile-only affordance - a TV box has nowhere meaningful to
         // browse a downloaded file, and it's not what "download for offline" means there.

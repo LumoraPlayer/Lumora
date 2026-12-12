@@ -206,18 +206,17 @@ internal class StreamResolver(
          * Mirrors the find's progress into the player while a source is being opened.
          *
          * The search dialog is gone by then, so without this a candidate on trial is a black
-         * screen behind a spinner; the line says what is actually happening ("Opening X…",
-         * attempt 2) and is removed by [MainActivity.confirmFindPlaybackTrial] or by closing
-         * the player when the find gives up.
+         * screen behind a spinner. The line stays generic ("Finding a source…") on purpose:
+         * every candidate is opened only to find out whether it works, and naming the one
+         * being tried turns that silent search into a flicker of "Opening X…" for each dead
+         * host. The overlay is removed by [MainActivity.confirmFindPlaybackTrial] or by
+         * closing the player when the find gives up.
          */
         fun updateTrialOverlay() {
             if (playbackStarted) return
             val b = activity.binding
-            b.findTrialStatus.text = status.text
-            b.findTrialDetail.text = detail.text
-            b.findTrialDetail.visibility =
-                if (detail.visibility == View.VISIBLE && detail.text.isNotBlank()) View.VISIBLE
-                else View.GONE
+            b.findTrialStatus.text = activity.getString(R.string.scraper_finding_sources)
+            b.findTrialDetail.visibility = View.GONE
             b.findTrialOverlay.visibility = View.VISIBLE
             // A candidate that failed takes the spinner with it through the player's own error
             // handler, which is muted during the trial; the next attempt must still look busy.
@@ -289,6 +288,7 @@ internal class StreamResolver(
             // Writing them when a candidate merely starts meant a dead source could become the
             // thing the next find preferred, and the picker could mark a stream that never played.
             trialSource?.let { played ->
+                android.util.Log.i("FindStream", "source played: ${played.key()}")
                 prefs.edit().putString(KEY_LAST_GOOD, played.lastGoodKey()).apply()
                 activity.playingFoundSourceKey = played.key()
             }
@@ -440,6 +440,10 @@ internal class StreamResolver(
                  */
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     if (!activity.isPlayerVisible) return
+                    android.util.Log.i(
+                        "FindStream",
+                        "source failed: ${source.key()} - ${error.errorCodeName}: ${error.message}"
+                    )
                     clearWatch()
                     trialActive = false
                     trying = false
@@ -469,6 +473,7 @@ internal class StreamResolver(
                     confirmPlayback()
                     return@Runnable
                 }
+                android.util.Log.i("FindStream", "source stalled: ${source.key()}")
                 clearWatch()
                 trialActive = false
                 trying = false
@@ -498,9 +503,8 @@ internal class StreamResolver(
                 if (playbackStarted) return
                 if (searchesDone < expectedSearches) {
                     // Nothing left among the answers so far, but a source that can still produce
-                    // a candidate is running. Say so instead of leaving the last failed
-                    // "Opening…" line up; the next result (or the last search finishing) calls
-                    // this again.
+                    // a candidate is running. Say so instead of leaving the last failed attempt
+                    // up; the next result (or the last search finishing) calls this again.
                     detail.visibility = View.GONE
                     status.text = activity.getString(R.string.scraper_finding_sources)
                     updateTrialOverlay()
@@ -520,9 +524,11 @@ internal class StreamResolver(
             trying = true
             tried += next.key()
             attempts++
-            status.text = activity.getString(R.string.scraper_opening_source, next.title)
-            detail.visibility = View.VISIBLE
-            detail.text = activity.getString(R.string.scraper_attempt_detail, next.detail, attempts)
+            android.util.Log.i("FindStream", "trying ${next.key()} (${next.detail})")
+            // The search dialog and the player overlay both keep one generic line. Naming the
+            // candidate here is what made a queue of dead hosts read as a reel of "Opening X…".
+            status.text = activity.getString(R.string.scraper_finding_sources)
+            detail.visibility = View.GONE
             updateTrialOverlay()
 
             activity.scope.launch {

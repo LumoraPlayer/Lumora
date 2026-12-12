@@ -148,7 +148,9 @@ object ScraperCatalog {
                             synchronized(lock) {
                                 done++
                                 found += sources.size
-                                android.util.Log.d("FindStream", "site ${provider.name}: ${sources.size} sources")
+                                if (sources.isNotEmpty()) {
+                                    android.util.Log.i("FindStream", "site ${provider.name}: ${sources.size} sources")
+                                }
                                 onProgress(done, total)
                                 if (sources.isNotEmpty()) onSources(sources)
                             }
