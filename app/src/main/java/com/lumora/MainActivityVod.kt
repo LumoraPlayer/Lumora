@@ -822,7 +822,7 @@ internal suspend fun MainActivity.applyVodTabFilter(
             vodGridType = null
             adapter.replaceAll(emptyList())
             setGridSpan(recycler, adapter, topTarget)
-            recycler.adapter = adapter
+            recycler.bindAdapterIfChanged(adapter)
             recycler.scrollToPosition(0)
             showCategoryEmpty()
             return
@@ -830,7 +830,7 @@ internal suspend fun MainActivity.applyVodTabFilter(
         hideContentEmptyState(restoreFocusTo = recycler)
         vodGridType = null
         setGridSpan(recycler, adapter, topTarget)
-        recycler.adapter = adapter
+        recycler.bindAdapterIfChanged(adapter)
         adapter.replaceAll(items)
         recycler.scrollToPosition(0)
     }
@@ -882,7 +882,7 @@ internal suspend fun MainActivity.applyVodTabFilter(
             hideContentEmptyState(restoreFocusTo = recycler)
             vodGridType = null
             recycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
-            recycler.adapter = shelfAdapter
+            recycler.bindAdapterIfChanged(shelfAdapter)
             shelfAdapter.submitList(shelves)
         }
         // A category/bucket/own-library row: page it from the database.
@@ -944,7 +944,7 @@ private suspend fun MainActivity.openVodGrid(
         vodGridTotal = 0
         adapter.replaceAll(emptyList())
         setGridSpan(recycler, adapter, topTarget)
-        recycler.adapter = adapter
+        recycler.bindAdapterIfChanged(adapter)
         recycler.scrollToPosition(0)
         if (hasShelves) {
             showContentEmptyState(
@@ -970,7 +970,7 @@ private suspend fun MainActivity.openVodGrid(
 
     hideContentEmptyState(restoreFocusTo = recycler)
     setGridSpan(recycler, adapter, topTarget)
-    recycler.adapter = adapter
+    recycler.bindAdapterIfChanged(adapter)
     adapter.replaceAll(first)
     recycler.scrollToPosition(0)
 }

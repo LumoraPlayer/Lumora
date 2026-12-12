@@ -443,56 +443,62 @@ class TmdbClient {
         val parsed = withContext(Dispatchers.IO) {
             val body = fetchBody("/person/$personId", "language=$languageTag&append_to_response=combined_credits")
                 ?: return@withContext null
-            val o = JSONObject(body)
-            // One entry per title: the same show is listed once per role it carries the
-            // person in as often as not ("Himself", a character, ...), which on screen read
-            // as duplicate tiles. First (most promoted) role wins.
-            val seen = HashSet<String>(64)
-            val credits = o.optJSONObject("combined_credits")?.optJSONArray("cast")?.let { arr ->
-                val out = ArrayList<PersonCredit>(64)
-                for (i in 0 until arr.length()) {
-                    val c = arr.optJSONObject(i) ?: continue
-                    val type = c.optStringOrNull("media_type") ?: continue
-                    if (type != "movie" && type != "tv") continue
-                    val id = c.optInt("id", 0)
-                    if (id <= 0) continue
-                    val title = c.optStringOrNull("title") ?: c.optStringOrNull("name") ?: continue
-                    if (!seen.add("$type:$id")) continue
-                    val date = c.optStringOrNull("release_date") ?: c.optStringOrNull("first_air_date")
-                    out.add(
-                        PersonCredit(
-                            tmdbId = id,
-                            mediaType = type,
-                            title = title,
-                            year = date?.take(4)?.takeIf { it.length == 4 },
-                            posterUrl = c.optStringOrNull("poster_path")?.let { "$IMG$it" },
-                            character = c.optStringOrNull("character"),
-                            rating = c.optDouble("vote_average", 0.0).takeIf { it > 0 }?.let { "%.1f".format(it) },
-                            popularity = c.optDouble("popularity", 0.0)
-                        )
-                    )
-                }
-                out
-            }.orEmpty()
-            // Newest first, undated last, popularity breaking ties - a filmography, not
-            // TMDB's arbitrary response order.
-            val ordered = credits.sortedWith(
-                compareByDescending<PersonCredit> { it.year != null }
-                    .thenByDescending { it.year.orEmpty() }
-                    .thenByDescending { it.popularity }
-            )
-            PersonDetails(
-                name = o.optStringOrNull("name").orEmpty(),
-                biography = o.optStringOrNull("biography"),
-                profileUrl = o.optStringOrNull("profile_path")?.let { "$IMG$it" },
-                birthday = o.optStringOrNull("birthday"),
-                deathday = o.optStringOrNull("deathday"),
-                placeOfBirth = o.optStringOrNull("place_of_birth"),
-                credits = ordered.take(CREDIT_LIMIT)
-            )
+            parsePersonDetails(body)
         }
         personCache[cacheKey] = BoxedPerson(parsed)
         return parsed
+    }
+
+    /** Parses a person's full combined filmography; the UI pages it rather than truncating
+     *  old credits here. Internal so ordering/deduplication can be tested without the network. */
+    internal fun parsePersonDetails(body: String): PersonDetails {
+        val o = JSONObject(body)
+        // One entry per title: the same show is listed once per role it carries the
+        // person in as often as not ("Himself", a character, ...), which on screen read
+        // as duplicate tiles. First (most promoted) role wins.
+        val seen = HashSet<String>(64)
+        val credits = o.optJSONObject("combined_credits")?.optJSONArray("cast")?.let { arr ->
+            val out = ArrayList<PersonCredit>(arr.length())
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val type = c.optStringOrNull("media_type") ?: continue
+                if (type != "movie" && type != "tv") continue
+                val id = c.optInt("id", 0)
+                if (id <= 0) continue
+                val title = c.optStringOrNull("title") ?: c.optStringOrNull("name") ?: continue
+                if (!seen.add("$type:$id")) continue
+                val date = c.optStringOrNull("release_date") ?: c.optStringOrNull("first_air_date")
+                out.add(
+                    PersonCredit(
+                        tmdbId = id,
+                        mediaType = type,
+                        title = title,
+                        year = date?.take(4)?.takeIf { it.length == 4 },
+                        posterUrl = c.optStringOrNull("poster_path")?.let { "$IMG$it" },
+                        character = c.optStringOrNull("character"),
+                        rating = c.optDouble("vote_average", 0.0).takeIf { it > 0 }?.let { "%.1f".format(it) },
+                        popularity = c.optDouble("popularity", 0.0)
+                    )
+                )
+            }
+            out
+        }.orEmpty()
+        // Newest first, undated last, popularity breaking ties - a filmography, not
+        // TMDB's arbitrary response order.
+        val ordered = credits.sortedWith(
+            compareByDescending<PersonCredit> { it.year != null }
+                .thenByDescending { it.year.orEmpty() }
+                .thenByDescending { it.popularity }
+        )
+        return PersonDetails(
+            name = o.optStringOrNull("name").orEmpty(),
+            biography = o.optStringOrNull("biography"),
+            profileUrl = o.optStringOrNull("profile_path")?.let { "$IMG$it" },
+            birthday = o.optStringOrNull("birthday"),
+            deathday = o.optStringOrNull("deathday"),
+            placeOfBirth = o.optStringOrNull("place_of_birth"),
+            credits = ordered
+        )
     }
 
     /** [fetchBody], parsed. */
@@ -682,7 +688,7 @@ class TmdbClient {
         val birthday: String?,
         val deathday: String?,
         val placeOfBirth: String?,
-        /** Newest first, deduplicated, capped - see [personDetails]. */
+        /** Full newest-first combined credits, deduplicated by title/type - see [personDetails]. */
         val credits: List<PersonCredit>
     )
 
@@ -772,10 +778,6 @@ class TmdbClient {
         /** Cast faces render at ~96dp; a w185 headshot is ample and a fraction of w342. */
         private const val PROFILE = "https://image.tmdb.org/t/p/w185"
         private const val CAST_LIMIT = 12
-        /** Cap on a person page's filmography tiles. Long careers run into the hundreds of
-         *  credits; building every one of them as a view on every open is the cost this
-         *  avoids, and a wall you can never reach the end of helps nobody. */
-        private const val CREDIT_LIMIT = 30
         // TMDB's own TV genre id - https://developer.themoviedb.org/reference/genre-tv-list
         private const val GENRE_NEWS = 10763
     }

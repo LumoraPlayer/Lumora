@@ -12,6 +12,8 @@ import com.lumora.model.MediaType
 import com.lumora.util.PosterLoader
 import kotlinx.coroutines.launch
 
+private const val PERSON_CREDIT_PAGE_SIZE = 30
+
 // ── Cast (detail screen row + person page) ──
 //
 // The detail screen's cast section is TMDB's credits rendered as faces: a horizontal row of
@@ -245,6 +247,7 @@ internal fun MainActivity.openPersonPage(
     // person's. Opens on the half matching the title the face was picked from - a film's
     // cast should not land on a wall of TV shows.
     personCredits = emptyList()
+    personCreditsVisibleCount = 0
     personShowTvCredits = person.fromIsSeries
     showPersonPage()
 }
@@ -293,6 +296,8 @@ internal fun MainActivity.showPersonPage() {
     creditsFilter.removeAllViews()
     creditsFilter.visibility = View.GONE
     creditsScroll.visibility = View.GONE
+    binding.personCreditsLoadMore.visibility = View.GONE
+    binding.personCreditsLoadMore.setOnClickListener(null)
     status.visibility = View.GONE
 
     binding.personBackButton.setOnClickListener {
@@ -409,6 +414,7 @@ private fun MainActivity.swapPersonCredits(showTv: Boolean) {
     if (personShowTvCredits == showTv) return
     val personId = openPerson?.personId ?: return
     personShowTvCredits = showTv
+    personCreditsVisibleCount = 0
     binding.personCreditsFilter.getChildAt(0)?.isSelected = !showTv
     binding.personCreditsFilter.getChildAt(1)?.isSelected = showTv
     renderPersonCredits(personId, focusSelected = false)
@@ -425,10 +431,15 @@ private fun MainActivity.swapPersonCredits(showTv: Boolean) {
  */
 private fun MainActivity.renderPersonCredits(personId: Int, focusSelected: Boolean) {
     val row = binding.personCreditsRow
+    val loadMore = binding.personCreditsLoadMore
     row.removeAllViews()
     binding.personCreditsScroll.visibility = View.GONE
+    loadMore.visibility = View.GONE
+    loadMore.setOnClickListener(null)
+    loadMore.nextFocusUpId = View.NO_ID
     personFocusCreditKey = personFocusCreditKey.takeIf { focusSelected }
     if (personCredits.isEmpty()) {
+        personCreditsVisibleCount = 0
         binding.personStatus.text = getString(R.string.list_person_no_credits)
         binding.personStatus.visibility = View.VISIBLE
         selectedPersonCreditChip()?.nextFocusDownId = View.NO_ID
@@ -437,6 +448,7 @@ private fun MainActivity.renderPersonCredits(personId: Int, focusSelected: Boole
     }
     val credits = personCredits.filter { (it.mediaType == "tv") == personShowTvCredits }
     if (credits.isEmpty()) {
+        personCreditsVisibleCount = 0
         binding.personStatus.text = getString(
             if (personShowTvCredits) R.string.list_person_no_series else R.string.list_person_no_films
         )
@@ -447,10 +459,28 @@ private fun MainActivity.renderPersonCredits(personId: Int, focusSelected: Boole
         binding.personBackButton.nextFocusDownId = View.NO_ID
         return
     }
+    binding.personStatus.visibility = View.GONE
     binding.personCreditsScroll.visibility = View.VISIBLE
     // UP from a tile lands on the tab that is actually showing, not the other one.
     val upTarget = selectedPersonCreditChip()?.id ?: binding.personBackButton.id
-    credits.forEach { credit ->
+    val focusKey = personFocusCreditKey
+    val focusIndex = focusKey?.let { key ->
+        credits.indexOfFirst { personCreditKey(it) == key }
+    } ?: -1
+    val countForFocus = if (focusIndex >= 0) {
+        ((focusIndex / PERSON_CREDIT_PAGE_SIZE) + 1) * PERSON_CREDIT_PAGE_SIZE
+    } else {
+        0
+    }
+    val pageCount = if (personCreditsVisibleCount <= 0) {
+        minOf(PERSON_CREDIT_PAGE_SIZE, credits.size)
+    } else {
+        minOf(personCreditsVisibleCount, credits.size)
+    }
+    val displayedCount = maxOf(pageCount, countForFocus).coerceAtMost(credits.size)
+    personCreditsVisibleCount = displayedCount
+    val displayedCredits = credits.take(displayedCount)
+    displayedCredits.forEach { credit ->
         val cell = layoutInflater.inflate(R.layout.item_person_credit, row, false) as ViewGroup
         val poster = cell.findViewById<ImageView>(R.id.creditPoster)
         val title = cell.findViewById<TextView>(R.id.creditTitle)
@@ -488,13 +518,34 @@ private fun MainActivity.renderPersonCredits(personId: Int, focusSelected: Boole
     // straight at the tiles as before.
     selectedPersonCreditChip()?.nextFocusDownId = firstTile.id
     binding.personBackButton.nextFocusDownId = firstTile.id
+    if (displayedCount < credits.size) {
+        loadMore.visibility = View.VISIBLE
+        loadMore.nextFocusUpId = row.getChildAt(row.childCount - 1).id
+        loadMore.setOnClickListener {
+            if (!isPersonDetailVisible || openPerson?.personId != personId) return@setOnClickListener
+            val currentCount = personCreditsVisibleCount.coerceAtMost(credits.size)
+            if (currentCount >= credits.size) return@setOnClickListener
+            val nextCreditKey = credits.getOrNull(currentCount)?.let(::personCreditKey)
+            personCreditsVisibleCount = minOf(credits.size, currentCount + PERSON_CREDIT_PAGE_SIZE)
+            renderPersonCredits(personId, focusSelected = false)
+            nextCreditKey?.let { key ->
+                row.post {
+                    if (!isPersonDetailVisible || openPerson?.personId != personId) return@post
+                    val target = (0 until row.childCount)
+                        .map { row.getChildAt(it) }
+                        .firstOrNull { it.tag == key }
+                    if (target?.requestFocus() != true) loadMore.requestFocus()
+                }
+            }
+        }
+        for (i in 0 until row.childCount) {
+            row.getChildAt(i).nextFocusDownId = loadMore.id
+        }
+    }
     if (!focusSelected) return
     // Back out of a credit lands on the tile it was opened from - that is what the flag
-    // records, and it consumes it. A fresh open has no such tile: focusing the first one
-    // scrolled the page down to it, which cut the portrait and name off the top - the page
-    // must open at the top with its own face on screen. Focus stays on Back; DOWN reaches
-    // the filmography through the nextFocusDownId wired just above.
-    val focusKey = personFocusCreditKey
+    // records, and it consumes it. A fresh open has no such tile: focus stays on Back;
+    // DOWN reaches the filmography through the nextFocusDownId wired just above.
     personFocusCreditKey = null
     if (focusKey == null) return
     val target = (0 until row.childCount)

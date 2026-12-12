@@ -1751,7 +1751,14 @@ internal fun MainActivity.gridSpanCount(recyclerView: RecyclerView): Int {
  *  left to automatic focus search. */
 internal fun MainActivity.setGridSpan(recyclerView: RecyclerView, adapter: PosterGridAdapter, topRowFocusUpTargetId: Int) {
     val span = gridSpanCount(recyclerView)
-    recyclerView.layoutManager = GridLayoutManager(this, span)
+    // Replacing a working layout manager with an identical one tears down and recycles every
+    // child on a list that is already showing content - the same class of churn that made a
+    // catalogue refresh crash the sidebar ("Called attach on a child which is not detached").
+    // Only build a new manager when the list is not on a grid yet or the span actually changed.
+    val current = recyclerView.layoutManager
+    if (current !is GridLayoutManager || current.spanCount != span) {
+        recyclerView.layoutManager = GridLayoutManager(this, span)
+    }
     adapter.spanCount = span
     adapter.topRowFocusUpTargetId = topRowFocusUpTargetId
 }

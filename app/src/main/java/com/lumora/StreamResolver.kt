@@ -2,8 +2,11 @@
 package com.lumora
 
 import android.content.Context
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.lumora.ui.dialog.LumoraDialog
 import androidx.core.content.ContextCompat
@@ -130,21 +133,51 @@ internal class StreamResolver(
         val lastGood = prefs.getString(KEY_LAST_GOOD, null)
         val preferDub = activity.prefs.getBoolean(PREF_PREFER_DUB_AUDIO, false)
 
+        val density = activity.resources.displayMetrics.density
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = (16 * activity.resources.displayMetrics.density).toInt()
+            val pad = (16 * density).toInt()
             setPadding(pad, pad, pad, pad)
+        }
+        val progressSize = (32 * density).toInt()
+        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleSmall).apply {
+            isIndeterminate = true
+            setIndeterminateTintList(
+                android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(activity, R.color.primary)
+                )
+            )
         }
         val status = TextView(activity).apply {
             text = activity.getString(R.string.scraper_finding_sources)
             setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
         }
+        val statusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusRow.addView(
+            progress,
+            LinearLayout.LayoutParams(progressSize, progressSize).apply {
+                marginEnd = (12 * density).toInt()
+            }
+        )
+        statusRow.addView(
+            status,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
         val detail = TextView(activity).apply {
             setTextColor(ContextCompat.getColor(activity, R.color.text_secondary))
             textSize = 12f
             visibility = View.GONE
         }
-        container.addView(status)
+        container.addView(
+            statusRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         container.addView(detail)
 
         val found = mutableListOf<FoundSource>()
@@ -216,7 +249,10 @@ internal class StreamResolver(
             if (playbackStarted) return
             val b = activity.binding
             b.findTrialStatus.text = activity.getString(R.string.scraper_finding_sources)
-            b.findTrialDetail.visibility = View.GONE
+            val sourceDetail = trialSource?.detail.orEmpty()
+            b.findTrialDetail.text = sourceDetail
+            b.findTrialDetail.visibility =
+                if (sourceDetail.isBlank()) View.GONE else View.VISIBLE
             b.findTrialOverlay.visibility = View.VISIBLE
             // A candidate that failed takes the spinner with it through the player's own error
             // handler, which is muted during the trial; the next attempt must still look busy.
@@ -513,6 +549,8 @@ internal class StreamResolver(
                 if (attempts == 0) {
                     // The search itself found nothing: the dialog says so and stays up, as it
                     // always has - there is no player to close and no error to report.
+                    progress.visibility = View.GONE
+                    detail.visibility = View.GONE
                     status.text = activity.getString(R.string.scraper_no_sources)
                     return
                 }
@@ -528,7 +566,8 @@ internal class StreamResolver(
             // The search dialog and the player overlay both keep one generic line. Naming the
             // candidate here is what made a queue of dead hosts read as a reel of "Opening X…".
             status.text = activity.getString(R.string.scraper_finding_sources)
-            detail.visibility = View.GONE
+            detail.text = next.detail
+            detail.visibility = if (next.detail.isBlank()) View.GONE else View.VISIBLE
             updateTrialOverlay()
 
             activity.scope.launch {
@@ -536,7 +575,12 @@ internal class StreamResolver(
                     is FoundSource.FromPlugin -> {
                         val resolved = if (next.plugin.resolvesNatively) {
                             activity.resolveTorrentStream(next.result.token, season, episode) { line ->
-                                activity.runOnUiThread { if (!playbackStarted) detail.text = line }
+                                activity.runOnUiThread {
+                                    if (!playbackStarted) {
+                                        detail.text = line
+                                        detail.visibility = if (line.isBlank()) View.GONE else View.VISIBLE
+                                    }
+                                }
                             }
                         } else {
                             activity.jsPluginEngine.resolve(
@@ -608,7 +652,12 @@ internal class StreamResolver(
                                 null
                             } else {
                                 activity.resolveTorrentStream(magnet, season, episode) { line ->
-                                    activity.runOnUiThread { if (!playbackStarted) detail.text = line }
+                                    activity.runOnUiThread {
+                                        if (!playbackStarted) {
+                                            detail.text = line
+                                            detail.visibility = if (line.isBlank()) View.GONE else View.VISIBLE
+                                        }
+                                    }
                                 }
                             }
                             trying = false

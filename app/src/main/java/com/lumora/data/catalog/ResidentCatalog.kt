@@ -267,15 +267,31 @@ object ResidentCatalog {
         ): List<Channel> {
             val needle = normalizeForSearch(query)
             if (needle.isEmpty()) return emptyList()
-            return cardsOf(mediaType)
+            // Catalog cards group duplicate provider copies by title. Search must split that
+            // group by year too: remakes such as Charlie's Angels (2000)/(2019) share the same
+            // title key but are distinct films. Work from source rows so old persisted groupIds
+            // get the same year-aware behavior without requiring a catalogue refresh.
+            val preferred = compareBy<CatalogChannelEntity> { it.rank }
+                .thenByDescending { it.orderIndex }
+            val bestByGroupAndYear = HashMap<Pair<String, Int>, CatalogChannelEntity>()
+            rowsOf(mediaType).forEach { row ->
+                if (row.rank <= 0 || !row.searchKey().contains(needle)) return@forEach
+                if (englishOnly && !row.isEnglish) return@forEach
+                if (hideAdult && row.isAdult) return@forEach
+                val group = row.groupId ?: return@forEach
+                val key = group to row.yearSort
+                val current = bestByGroupAndYear[key]
+                if (current == null || preferred.compare(row, current) > 0) {
+                    bestByGroupAndYear[key] = row
+                }
+            }
+            return bestByGroupAndYear.values
                 .asSequence()
-                .filter { it.searchKey().contains(needle) }
-                .filter { !englishOnly || it.isEnglish }
-                .filter { !hideAdult || !it.isAdult }
                 .sortedWith(
                     compareByDescending<CatalogChannelEntity> { it.dateSort }
                         .thenByDescending { it.yearSort }
                         .thenBy { it.searchKey() }
+                        .thenBy { it.groupId ?: it.uid }
                 )
                 .take(limit)
                 .map(CatalogMapping::toChannel)

@@ -518,7 +518,7 @@ interface CatalogChannelDao {
             "OR (searchName = '' AND name LIKE '%' || :legacyQuery || '%')) " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId " +
+            "GROUP BY groupId, yearSort " +
             "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC LIMIT :limit"
     )
     suspend fun vodSearch(

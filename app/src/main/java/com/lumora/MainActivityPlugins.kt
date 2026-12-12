@@ -305,7 +305,11 @@ internal fun MainActivity.syncFindStreamButton(item: Channel, playButtonOwnsFind
  * is the more specific answer - an anime plugin knows things about an anime title that a
  * general-purpose site search does not.
  */
-internal fun MainActivity.wireFindStreamButton(item: Channel) {
+internal fun MainActivity.wireFindStreamButton(
+    item: Channel,
+    season: Int? = null,
+    episode: Int? = null
+) {
     val button = binding.detailFindStreamButton
     val available = canFindStream(item)
     button.visibility = if (available) View.VISIBLE else View.GONE
@@ -320,8 +324,12 @@ internal fun MainActivity.wireFindStreamButton(item: Channel) {
             // TMDB-backed, so it works for a title the library does not have at all (the
             // "No episodes found" case on a Discover series).
             if (item.mediaType == MediaType.SERIES) {
-                showSeriesEpisodePicker(item) { season, episode ->
+                if (season != null && episode != null) {
                     showFindStreamDialog(item, season, episode)
+                } else {
+                    showSeriesEpisodePicker(item) { selectedSeason, selectedEpisode ->
+                        showFindStreamDialog(item, selectedSeason, selectedEpisode)
+                    }
                 }
             } else {
                 showFindStreamDialog(item)

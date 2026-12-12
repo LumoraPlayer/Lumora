@@ -17,6 +17,7 @@ import com.lumora.cache.EpgListCache
 import com.lumora.model.CategoryFilter
 import com.lumora.parser.XtreamClient
 import com.lumora.util.resetFocusTransform
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -206,10 +207,18 @@ class SideMenuCategoryAdapter(
                 val generation = EpgListCache.generation
                 val programs = try {
                     fetch(channelId)
-                } catch (e: Exception) {
+                } catch (e: CancellationException) {
+                    // Cancelled mid-fetch (row recycled, menu closed): release the claim
+                    // without caching or leaving a failure backoff behind.
                     EpgListCache.clearInFlight(channelId)
                     EpgListCache.clearFailure(channelId)
                     throw e
+                } catch (_: Exception) {
+                    // The guide grid treats a failed fetch as "no answer" and retries after
+                    // the backoff. Rethrowing here escaped into the adapter's Main-dispatcher
+                    // scope (no exception handler), so one failed request could take the app
+                    // down; fall through to markFailed below instead.
+                    null
                 }
                 if (generation != EpgListCache.generation) {
                     EpgListCache.clearInFlight(channelId)

@@ -4,6 +4,8 @@ package com.lumora.recording
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -12,6 +14,10 @@ import kotlinx.coroutines.launch
  * Restores scheduled recordings after a reboot or an app update (both clear alarms).
  */
 class RecordingRestoreReceiver : BroadcastReceiver() {
+    companion object {
+        private const val TAG = "RecordingRestoreReceiver"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
             intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
@@ -25,6 +31,10 @@ class RecordingRestoreReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 RecordingScheduler.rescheduleAll(context.applicationContext)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not restore scheduled recordings", e)
             } finally {
                 pendingResult.finish()
             }

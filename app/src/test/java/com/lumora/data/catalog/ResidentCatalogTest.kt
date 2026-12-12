@@ -206,6 +206,22 @@ class ResidentCatalogTest {
     }
 
     @Test
+    fun `vod search separates same-title films by year but deduplicates copies within each year`() {
+        val state = ResidentCatalog.buildState(
+            listOf(
+                row("old-best", "Charlie's Angels", group = "charlies-angels", rank = 100, dateSort = 20000602, yearSort = 2000),
+                row("old-copy", "Charlie's Angels 4K", group = "charlies-angels", rank = 50, dateSort = 20000602, yearSort = 2000),
+                row("new", "Charlie's Angels", group = "charlies-angels", rank = 200, dateSort = 20190715, yearSort = 2019)
+            )
+        )
+
+        assertEquals(
+            listOf("new", "old-best"),
+            state.vodSearch(MediaType.MOVIE, "charlie", false, false, 10).map { it.id }
+        )
+    }
+
+    @Test
     fun `live rows keep provider order`() {
         val state = ResidentCatalog.buildState(
             listOf(

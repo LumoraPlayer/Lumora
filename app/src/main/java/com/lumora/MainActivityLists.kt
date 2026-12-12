@@ -1878,6 +1878,7 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
         val ordered = selection.ordered
         val seasonPair = seasons.firstOrNull { (_, eps) -> eps.any { it.id == target.id } }
         val seasonNum = seasonPair?.first?.let { Regex("""\d+""").find(it)?.value }
+        val seasonNumber = seasonNum?.toIntOrNull()
         // "Play"/"Resume" alone didn't say *which* episode - with several seasons in
         // play this was a guessing game before committing to it.
         val tag = if (seasonNum != null && target.episodeNum != null) "S${seasonNum}E${target.episodeNum}" else null
@@ -1895,6 +1896,9 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
         }
         playButtonLabel.text = listOfNotNull(getString(verb), tag).joinToString(" ")
         playButton.visibility = View.VISIBLE
+        // Find & Play uses the same next-episode target as Play when the detail screen
+        // already knows it; otherwise the standalone Find button keeps its episode picker.
+        wireFindStreamButton(item, seasonNumber, target.episodeNum)
         // Same duplicate-label case as the film branch of showContentDetail: while Play reads
         // "Find & Play" the toolbar Find button hides. Re-runs via playButtonRefresh, so
         // ticking the placeholder episode watched and moving Play onto a real one brings the
@@ -1918,7 +1922,7 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
             } else if (mustFind) {
                 // Same route the episode rows take for a placeholder - searched under the
                 // series name with the season/episode pair, never the episode's own title.
-                showFindStreamDialog(item, seasonNum?.toIntOrNull(), target.episodeNum)
+                showFindStreamDialog(item, seasonNumber, target.episodeNum)
             } else {
                 currentIndex = -1
                 // Full cross-season chain behind the chosen episode, so it keeps

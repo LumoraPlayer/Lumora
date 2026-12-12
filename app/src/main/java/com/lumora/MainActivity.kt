@@ -909,9 +909,10 @@ class MainActivity : AppCompatActivity() {
         val fromIsSeries: Boolean
     )
 
-    /** The person page's filmography, as TMDB sent it. Held so the Films/Series chips can
-     *  re-cut it without a second round trip. */
+    /** The person's full TMDB filmography, held so the Films/Series chips can re-cut it
+     *  without a second round trip. The visible count advances in small UI pages. */
     internal var personCredits: List<com.lumora.data.remote.tmdb.TmdbClient.PersonCredit> = emptyList()
+    internal var personCreditsVisibleCount = 0
     /** Which half of [personCredits] the page is showing: true = series, false = films. */
     internal var personShowTvCredits = false
     /** Category drill-down inside the player side menu (Live/Series/Films section rows). */
@@ -2525,6 +2526,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        dismissExitConfirmation()
         carDisclaimerDialog?.let {
             it.setOnDismissListener(null)
             it.setOnKeyListener(null)
@@ -2561,6 +2563,8 @@ class MainActivity : AppCompatActivity() {
      *  OnBackInvokedCallback and never calls the legacy override, so on a phone the system
      *  gesture bypassed all of the navigation below and closed the Activity outright. TV
      *  remotes still went through the old path, which is why it only misbehaved on phones. */
+    private var exitConfirmationDialog: LumoraDialog? = null
+
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             // The mandatory-update block owns the screen - there is nothing behind it a
@@ -2568,13 +2572,51 @@ class MainActivity : AppCompatActivity() {
             // finish the Activity on top of a block the next launch would show again.
             if (isForceUpdateBlocked) return
             if (handleBackNavigation()) return
-            // Nothing left to unwind - hand this press back to the system (finishing the
-            // Activity, or running the predictive-back animation) by standing down for the
-            // duration of that one dispatch.
-            isEnabled = false
-            onBackPressedDispatcher.onBackPressed()
-            isEnabled = true
+            showExitConfirmation()
         }
+    }
+
+    private fun showExitConfirmation() {
+        if (exitConfirmationDialog?.isShowing == true) {
+            dismissExitConfirmation()
+            finish()
+            return
+        }
+
+        val dialog = LumoraDialog.Builder(this)
+            .setTitle(R.string.app_name)
+            .setMessage("${getString(R.string.mv_exit)}?")
+            .setPositiveButton(R.string.mv_exit) { _, _ -> finish() }
+            .setNegativeButton(R.string.cancel, null)
+            .setInitialFocusButton(LumoraDialog.BUTTON_NEGATIVE)
+            .setCancelable(false)
+            .create()
+
+        exitConfirmationDialog = dialog
+        dialog.setOnDismissListener {
+            if (exitConfirmationDialog === dialog) exitConfirmationDialog = null
+        }
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                event.action == android.view.KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0
+            ) {
+                dismissExitConfirmation()
+                finish()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.show()
+    }
+
+    private fun dismissExitConfirmation() {
+        val dialog = exitConfirmationDialog ?: return
+        exitConfirmationDialog = null
+        dialog.setOnDismissListener(null)
+        dialog.setOnKeyListener(null)
+        if (dialog.isShowing) dialog.dismiss()
     }
 
     /** Unwinds one level of navigation. Returns false when there's nothing left above the
@@ -2623,8 +2665,8 @@ class MainActivity : AppCompatActivity() {
         // the app. Inside a section (Live/Series/Films/Discover/Downloads) the first press
         // goes to the top of that section - a Films/Series category grid up to that tab's
         // shelves, otherwise the first category with both lists scrolled back to the top -
-        // and only once already at the top does the next press go Home. Back on Home itself
-        // exits. Leaving the app was previously one press from anywhere, which on a remote
+        // and only once already at the top does the next press go Home. Back on Home asks
+        // before exiting. Leaving the app was previously one press from anywhere, which on a remote
         // is very easy to do by accident.
         else if (showingHome) return false
         else if (!isAtSectionTop()) goToSectionTop()

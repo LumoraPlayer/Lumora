@@ -50,7 +50,7 @@ internal fun MainActivity.formatSubscriptionStatus(expDateSeconds: Long?, isTria
  * there was enough to leave the sidebar's LayoutManager holding a view it had already detached
  * ("Called attach on a child which is not detached").
  */
-private fun RecyclerView.bindAdapterIfChanged(adapter: RecyclerView.Adapter<*>?) {
+internal fun RecyclerView.bindAdapterIfChanged(adapter: RecyclerView.Adapter<*>?) {
     if (this.adapter !== adapter) this.adapter = adapter
 }
 

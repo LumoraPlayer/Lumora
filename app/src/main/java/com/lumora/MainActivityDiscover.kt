@@ -312,7 +312,7 @@ internal fun MainActivity.showDiscoverBackedCatalogTab(index: Int) {
     val tabId = if (index == 1) R.id.tabSeries else R.id.tabFilms
     applySidebarVisibility(tabWantsSidebar = false)
     setGridSpan(recycler, adapter, tabId)
-    recycler.adapter = adapter
+    recycler.bindAdapterIfChanged(adapter)
     binding.contentRow.visibility = View.VISIBLE
     setStatus(getString(R.string.loading), visible = true)
     scope.launch {

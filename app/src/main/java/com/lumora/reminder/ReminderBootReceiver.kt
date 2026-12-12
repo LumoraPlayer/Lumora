@@ -4,11 +4,17 @@ package com.lumora.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class ReminderBootReceiver : BroadcastReceiver() {
+    companion object {
+        private const val TAG = "ReminderBootReceiver"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED,
@@ -22,6 +28,10 @@ class ReminderBootReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         ReminderScheduler.rescheduleAll(context.applicationContext)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Could not restore reminders", e)
                     } finally {
                         pendingResult.finish()
                     }

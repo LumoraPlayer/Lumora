@@ -76,4 +76,18 @@ class TmdbPeopleSearchTest {
     fun `a missing results array is an empty list`() {
         assertEquals(emptyList<TmdbClient.PersonSearchResult>(), client.parsePeople("{}"))
     }
+
+    @Test
+    fun `person details retain older credits beyond the first thirty`() {
+        val credits = (1990..2024).joinToString(",") { year ->
+            """{"id":$year,"media_type":"movie","title":"Film $year","release_date":"$year-01-01","popularity":1.0}"""
+        }
+        val details = client.parsePersonDetails(
+            """{"name":"Filmography","combined_credits":{"cast":[$credits]}}"""
+        )
+
+        assertEquals(35, details.credits.size)
+        assertEquals("2024", details.credits.first().year)
+        assertEquals("1990", details.credits.last().year)
+    }
 }

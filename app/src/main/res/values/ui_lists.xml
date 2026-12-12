@@ -64,6 +64,7 @@
     <string name="list_person_no_credits">Nothing else found for this person</string>
     <string name="list_person_no_films">No films found</string>
     <string name="list_person_no_series">No series found</string>
+    <string name="list_person_load_more_credits">Load more titles</string>
 
     <!-- Poster type badges (PosterGridAdapter.kt / SearchResultsAdapter.kt) -->
     <string name="list_type_film">Film</string>

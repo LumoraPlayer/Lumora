@@ -2828,6 +2828,23 @@
                 </HorizontalScrollView>
 
                 <TextView
+                    android:id="@+id/personCreditsLoadMore"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="start"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_season_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/inter_medium"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="8dp"
+                    android:text="@string/list_person_load_more_credits"
+                    android:textColor="@color/season_chip_text"
+                    android:textSize="@dimen/text_caption"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/personStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
