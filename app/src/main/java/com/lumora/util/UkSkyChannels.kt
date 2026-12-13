@@ -312,7 +312,7 @@ internal object UkSkyChannels {
      *  carry every region's variant of the same channel. */
     private val REGION_TOKENS = setOf(
         "london", "england", "scotland", "wales", "ulster", "granada", "anglia",
-        "meridian", "yorkshire", "central", "border", "grampian", "westcountry",
+        "meridian", "yorkshire", "border", "grampian", "westcountry",
         "tyne", "tees", "northern", "ireland", "islands", "north", "south", "east",
         "west", "midlands", "lincolnshire", "cumbria",
     )
@@ -324,7 +324,11 @@ internal object UkSkyChannels {
         "bbc2" to listOf("bbc", "2"),
         "bbctwo" to listOf("bbc", "2"),
         "bbc4" to listOf("bbc", "4"),
+        "bbc3" to listOf("bbc", "3"),
         "itv1" to listOf("itv"),
+        "itv2" to listOf("itv", "2"),
+        "itv3" to listOf("itv", "3"),
+        "itv4" to listOf("itv", "4"),
         "stv" to listOf("itv"),
         "utv" to listOf("itv"),
         "channel4" to listOf("channel", "4"),

@@ -416,9 +416,11 @@ internal fun MainActivity.renderLivePartial() {
                     else -> source.filter { it.filterKey() in matchIds }
                 }
             }
-            // UK bucket ordering mirrors applyCategoryFilter - see there.
+            // UK bucket ordering + per-entry dedupe mirror applyCategoryFilter - see there.
             val filtered = if (selectedRowId == UK_BUCKET_ID) {
-                filteredUnordered.sortedBy { UkSkyChannels.indexOf(it.name) }
+                filteredUnordered
+                    .sortedBy { UkSkyChannels.indexOf(it.name) }
+                    .distinctBy { UkSkyChannels.indexOf(it.name) }
             } else {
                 filteredUnordered
             }

@@ -36,6 +36,18 @@ class UkSkyChannelsTest {
     }
 
     @Test
+    fun `glued and spaced ITV and BBC forms stay distinct`() {
+        // "ITV 2" (spaced, panel style) must not collapse onto ITV1's entry.
+        assertEquals(idx("ITV2 HD"), idx("UK: ITV 2 HD"))
+        assertTrue(idx("UK: ITV 2 HD") > idx("ITV1 London HD"))
+        assertEquals(idx("ITV3 HD"), idx("UK: ITV3 HD"))
+        assertEquals(idx("BBC Three HD"), idx("BBC3"))
+        // "Central" is a channel name here, not only the ITV region.
+        assertEquals(idx("Comedy Central HD"), idx("Comedy Central"))
+        assertTrue(idx("Comedy Central HD") != idx("Comedy Central Extra"))
+    }
+
+    @Test
     fun `plus-1 variants prefer their own entry over the base channel`() {
         assertTrue(idx("ITV2 +1") > idx("ITV2 HD"))
         assertEquals(idx("ITV2 +1"), idx("UK: ITV2 +1"))

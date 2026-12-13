@@ -1035,6 +1035,13 @@ internal fun MainActivity.buildCategoryRows(
         // The one preference this pass reads - folded into the fingerprint below so toggling
         // it invalidates the cached rows like any other input would.
         val alphabeticalLiveCategories = prefs.getBoolean(PREF_ALPHABETICAL_LIVE_CATEGORIES, false)
+        // The UK bucket follows the Regions setting: shown only when UK is an enabled
+        // locality (or no locality filter is set, which means All). Folded into the
+        // rows fingerprint below because toggling Regions can leave the channel list
+        // itself unchanged (untagged channels pass either way) while the row must
+        // appear/disappear.
+        val ukLocalityEnabled = com.lumora.data.ProfileStore.effectiveRegions(prefs)
+            .let { it.isEmpty() || "UK" in it }
         // The rows are a function of this function's *code* as much as of its
         // arguments - which rows exist at all (the collapse row, say) changes between
         // builds while catalog and prefs stay identical, so a fingerprint over inputs
@@ -1048,7 +1055,7 @@ internal fun MainActivity.buildCategoryRows(
         val rowsPrefsPart =
             "rows:$tab:${BuildConfig.VERSION_CODE}.$CATEGORY_ROWS_LOGIC_VERSION:${pinned.hashCode()}:${hiddenIds.hashCode()}:" +
                 "${expanded.hashCode()}:${animeSections.hashCode()}:${favoriteChannelIds.hashCode()}:" +
-                "${versionsById.size}:$useClassicLayout:$categorize:$alphabeticalLiveCategories"
+                "${versionsById.size}:$useClassicLayout:$categorize:$alphabeticalLiveCategories:$ukLocalityEnabled"
         val fingerprint = if (catalogKey != null) {
             // A DB-backed list cannot be hashed item by item cheaply - the caller supplies
             // a key over the stored catalogue instead (count + max sort keys).
@@ -1398,10 +1405,11 @@ internal fun MainActivity.buildCategoryRows(
             // The UK bucket: unlike the keyword buckets above it is matched channel by
             // channel against the Sky lineup (see UkSkyChannels), because a
             // panel's UK channels sit in provider categories with every other name
-            // imaginable - the membership test is the Freeview list itself, and the
+            // imaginable - the membership test is the Sky list itself, and the
             // guide orders the category by it (see applyCategoryFilter).
-            val ukRows = if (tab == 0) {
-                val ukIds = list.filter { UkSkyChannels.matches(it.name) }.map { it.id }.toSet()
+            val ukRows = if (tab == 0 && ukLocalityEnabled) {
+                val ukChannels = list.filter { UkSkyChannels.matches(it.name) }
+                val ukIds = ukChannels.map { it.id }.toSet()
                 if (ukIds.isEmpty()) {
                     emptyList()
                 } else {
@@ -1409,7 +1417,10 @@ internal fun MainActivity.buildCategoryRows(
                         CategoryFilter(
                             id = UK_BUCKET_ID,
                             name = "UK",
-                            count = ukIds.size,
+                            // The guide dedupes variants to one row per Sky entry
+                            // (see applyCategoryFilter), so the count is distinct
+                            // entries, not every variant copy.
+                            count = ukChannels.distinctBy { UkSkyChannels.indexOf(it.name) }.size,
                             pinned = pinned.contains(UK_BUCKET_ID),
                             channelIds = ukIds,
                             isDynamic = true,
@@ -1954,10 +1965,14 @@ internal suspend fun MainActivity.applyCategoryFilter(
                 }
             }
             // The UK bucket presents its channels in Sky EPG order, not provider
-            // order - the whole point of the row. Stable sort: variants of one entry
-            // keep their guide order among themselves.
+            // order - the whole point of the row. Stable sort, then one row per Sky
+            // entry: a panel's BBC One variants (London/NI/Wales, HD/4K, "BBC 1" vs
+            // "BBC One") all canonicalise to the same entry and would otherwise fill
+            // the top of the guide with copies of the same channel.
             val filtered = if (selectedRowId == UK_BUCKET_ID) {
-                filteredUnordered.sortedBy { UkSkyChannels.indexOf(it.name) }
+                filteredUnordered
+                    .sortedBy { UkSkyChannels.indexOf(it.name) }
+                    .distinctBy { UkSkyChannels.indexOf(it.name) }
             } else {
                 filteredUnordered
             }
@@ -2770,8 +2785,10 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *     folds into one "Other" row.
  *  15: Live TV gains the UK bucket - Sky-name-matched channels in Sky EPG order.
  *  16: UK bucket source switches from the Freeview list to the Sky EPG list
- *     (tvguide.co.uk/sky). */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 16
+ *     (tvguide.co.uk/sky).
+ *  17: UK matcher aliases for glued ITV2/3/4 and BBC3 tokens; "central" no longer a
+ *     region token (it ate half of Comedy Central). */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 17
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */
