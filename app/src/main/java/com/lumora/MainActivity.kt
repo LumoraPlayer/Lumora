@@ -294,6 +294,13 @@ internal const val CAR_DISCLAIMER_AUTO_ACCEPT_MS = 30_000L
 // covers the next few hours, so a few hours of reuse is the useful window - long enough that
 // relaunching the app doesn't re-fetch, short enough that same-day schedule changes land.
 internal const val EPG_DISK_TTL_MS = 6 * 60 * 60 * 1000L
+/** One-time purge of Xtream-sourced stored guide rows fetched before the EPG clock-shift
+ *  estimator rework (see XtreamClient.epgEpochShiftSeconds): those rows were stored
+ *  unshifted and would otherwise be served for the rest of their 6h TTL. The v3 key
+ *  re-arms it once more so placeholder-only rows and their no-guide markers (written
+ *  while the TimeShift filter had nothing else to show) clear too, letting the
+ *  lineup-sibling fallback find the real guide. */
+internal const val PREF_EPG_XTREAM_SHIFT_V2 = "epg_xtream_shift_v3_purged"
 // Finished programmes are kept briefly so a guide that's mid-render doesn't lose the block
 // the user is currently watching.
 internal const val EPG_PRUNE_GRACE_SECONDS = 2 * 60 * 60L

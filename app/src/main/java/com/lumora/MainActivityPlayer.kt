@@ -33,7 +33,9 @@ import com.lumora.torrent.TorrentEngine
 import com.lumora.torrent.TorrentForegroundService
 import com.lumora.player.PlayerManager
 import com.lumora.player.VideoAspectFrameLayout
+import com.lumora.util.CountryLineups
 import com.lumora.util.extractLeadingTag
+import com.lumora.util.liveQualityScore
 import com.lumora.util.isAdultCategory
 import com.lumora.util.normalizeServerUrl
 import com.lumora.util.rawMediaItemId
@@ -1334,10 +1336,24 @@ internal fun liveVersionGroupFor(
 internal fun MainActivity.liveVersionGroupFor(channel: Channel): List<Channel> {
     if (channel.mediaType != MediaType.LIVE) return listOf(channel)
     liveVersions[channel.id]?.let { return it }
-    // A channel that is in the browse list but not a versions key is a group of one. Answer
-    // without walking every group - the guide preview loads one of these per focused row.
-    if (channel.id.isNotBlank() && liveChannelsById()[channel.id] != null) return listOf(channel)
-    return liveVersionGroupFor(liveVersions, channel)
+    val grouped = liveVersionGroupFor(liveVersions, channel)
+    if (grouped.size > 1) return grouped
+    // A lone copy whose siblings sit under different grouping keys (BBC One London 4K
+    // vs BBC 1 HD vs BBC One NI - regions and spelled-out numbers split the key) gets
+    // no Versions button and no failover, even though the panel carries the channel
+    // half a dozen ways. Widen a size-1 group with its country-lineup siblings - the
+    // same canonical entry in any country bucket - quality-ranked like a normal
+    // group. The guide preview calls this per focused row; the lineup index is
+    // memoised per name, so the widening walk is cache hits over the browse list.
+    for (bucket in CountryLineups.ALL) {
+        val siblings = bucket.lineup.siblingsOf(channel.name, liveChannels)
+        if (siblings.size > 1) {
+            return (grouped + siblings)
+                .distinctBy { it.id.ifBlank { it.url } }
+                .sortedByDescending { liveQualityScore(it.name) }
+        }
+    }
+    return grouped
 }
 
 /** The failure count for a stream, resetting when the previous failure is older than the
@@ -3136,8 +3152,13 @@ internal fun MainActivity.hidePlayer(restorePreview: Boolean = true) {
             // Backing out lands in the channel's own dynamic row (Sports/News bucket, brand
             // row, Jellyfin) when it belongs to one - that's the list it was picked from, so
             // returning to whatever filter happened to be selected loses the user's place.
+            // Unless the channel is already in the list on screen: a play launched from a
+            // category the channel also belongs to (the UK row's ITV1, a Recent row, a
+            // provider category) must return there, not to whichever dynamic row happens
+            // to win the specificity sort.
             val dynamicRow = dynamicCategoryFor(previewTarget)
-            if (dynamicRow != null && dynamicRow.id != selectedRowId) {
+            val inCurrentList = liveAdapter.currentList.any { it.id == previewTarget.id }
+            if (dynamicRow != null && dynamicRow.id != selectedRowId && !inCurrentList) {
                 selectedShelfItems = null
                 selectedRowId = dynamicRow.id
                 selectedCategoryLabel = dynamicRow.name

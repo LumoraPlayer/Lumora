@@ -293,12 +293,30 @@ private const val MAX_EPG_VARIANT_CHANNELS = 4
  */
 internal fun MainActivity.sameNameGuideCandidates(channelId: String): List<Channel> {
     val target = liveChannels.firstOrNull { it.id == channelId } ?: return emptyList()
-    val key = com.lumora.util.normalizeLiveChannelKey(target.name)
-    if (key.isBlank()) return emptyList()
     val alreadyTried = epgCandidateChannels(channelId).map { it.id }.toHashSet()
-    val byName = epgNameIndex()
-    val ids = byName[key]?.map { it.channelId }?.toHashSet() ?: return emptyList()
-    return liveChannels.filter { it.id in ids && it.id !in alreadyTried }.take(MAX_EPG_FALLBACK_CHANNELS)
+    val result = mutableListOf<Channel>()
+    // Lineup siblings first: variants of one canonical channel (ITV London 4K, ITV1
+    // Granada, ITV1 London HD) split across normalized-name keys by region and glued
+    // spellings ("itv london" != "itv granada"), but a panel
+    // files its guide under only one of them and serves hourly "TimeShift"
+    // placeholders (filtered at parse) on the rest. Same-entry channels in any
+    // country lineup are the same channel for guide purposes, so they lead the
+    // fallback search; the name-key join below remains for channels in no lineup.
+    for (bucket in com.lumora.util.CountryLineups.ALL) {
+        val index = bucket.lineup.indexOf(target.name)
+        if (index < 0) continue
+        result += liveChannels.filter {
+            it.id !in alreadyTried && bucket.lineup.indexOf(it.name) == index
+        }
+        if (result.isNotEmpty()) break
+    }
+    val key = com.lumora.util.normalizeLiveChannelKey(target.name)
+    if (key.isNotBlank()) {
+        val byName = epgNameIndex()
+        val ids = byName[key]?.map { it.channelId }?.toHashSet().orEmpty()
+        result += liveChannels.filter { it.id in ids && it.id !in alreadyTried }
+    }
+    return result.distinctBy { it.id }.take(MAX_EPG_FALLBACK_CHANNELS)
 }
 
 /**
@@ -337,6 +355,10 @@ internal fun epgKeyPrefixEnd(prefix: String): String = prefix + "\uFFFF"
 private fun mergeGuideRows(rows: List<com.lumora.data.local.entity.EpgProgramEntity>): List<XtreamClient.EpgProgram> {
     val byStart = LinkedHashMap<Long, com.lumora.data.local.entity.EpgProgramEntity>(rows.size)
     for (row in rows) {
+        // Placeholder titles from the source (see PLACEHOLDER_EPG_TITLE) are not
+        // programmes - skip them here so cached/XMLTV-sourced copies of the same
+        // filler never reach the guide either.
+        if (com.lumora.parser.PLACEHOLDER_EPG_TITLE.matches(row.title.trim())) continue
         val existing = byStart[row.startTimestamp]
         if (existing == null ||
             row.priority < existing.priority ||
@@ -433,6 +455,17 @@ internal fun MainActivity.pruneStoredEpg() {
     scope.launch(Dispatchers.IO) {
         runCatching {
             val dao = database.epgProgramDao()
+            // One-time purge of Xtream rows stored before the shift-estimator rework:
+            // they were fetched unshifted (the old >1h-gap threshold measured the common
+            // +1h panel shift as zero) and the disk cache would keep serving them for
+            // hours. Dropping the Xtream source copy + its no-guide markers makes the
+            // next display refetch through the corrected estimator; XMLTV rows (explicit
+            // offsets, parsed correctly) are a different source and stay.
+            if (!prefs.getBoolean(PREF_EPG_XTREAM_SHIFT_V2, false)) {
+                dao.deleteForSource(EPG_SOURCE_XTREAM)
+                dao.deleteGuideStateForSource(EPG_SOURCE_XTREAM)
+                prefs.edit().putBoolean(PREF_EPG_XTREAM_SHIFT_V2, true).apply()
+            }
             val dropped = dao.pruneEndedBefore(System.currentTimeMillis() / 1000 - EPG_PRUNE_GRACE_SECONDS)
             // No-guide markers are tiny, but they are still per-channel state: drop ones
             // older than a month so a lineup that churns does not accumulate them forever.
@@ -939,6 +972,13 @@ internal fun MainActivity.requestPreviewLoad(channel: Channel) {
     previewTargetChannel = channel
     if (activeTab != 0 || isPlayerVisible) return
     if (channel.id.isNotBlank() && channel.id == previewChannelId) return
+    // Fill the header now, not when the debounced load fires: on a cold Live open the
+    // guide paints seconds before that load runs, leaving a blank panel in the middle
+    // of the screen (and stale previous-channel info on later retunes). The name and
+    // cached programme info land synchronously; the debounced load then starts the
+    // stream and refreshes the same fields.
+    binding.previewChannelName.text = channel.name
+    updatePreviewProgramInfo(channel)
     previewLoadRunnable?.let { mainHandler.removeCallbacks(it) }
     val runnable = Runnable { loadPreview(channel) }
     previewLoadRunnable = runnable

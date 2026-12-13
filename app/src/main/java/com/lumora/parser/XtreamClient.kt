@@ -63,6 +63,15 @@ internal fun liveContainerFor(allowedOutputFormats: List<String>): String {
  *  per-call XtreamClient instances so the guide stays consistent across channels. */
 private val epgShiftSecondsCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+/**
+ * Placeholder programme titles some panels/XMLTV sources emit hourly where they have no
+ * real schedule ("TimeShift 20", "Timeshift"). Every slot looks occupied by a
+ * non-programme, which reads as a broken guide - treat them as no guide so the row
+ * falls back to the neutral filler. Shared with the cached-row merge in
+ * MainActivityEpg, which applies the same test to XMLTV-sourced rows.
+ */
+internal val PLACEHOLDER_EPG_TITLE = Regex("(?i)^timeshift([:\\s]*\\d{1,2}(:\\d{2})?)?\\.?$")
+
 /** Per-provider EPG text encoding, keyed by server URL: true when the panel base64-encodes
  *  the guide's titles and descriptions. Same lifetime and the same reasoning as the clock
  *  shift above - it is a property of the panel, measured once and reused, not a property of
@@ -289,19 +298,41 @@ class XtreamClient(private val client: OkHttpClient) {
         if (serverUrl == null) return 0L
         epgShiftSecondsCache[serverUrl]?.let { return it }
         if (!cacheable) return 0L
-        val firstStart = listings.minOfOrNull { it.startTimestamp } ?: return 0L
+        val first = listings.minByOrNull { it.startTimestamp } ?: return 0L
+        if (first.stopTimestamp <= first.startTimestamp) return 0L
         val now = System.currentTimeMillis() / 1000
-        val gap = firstStart - now
-        // A spec-compliant panel lists the current programme first (it starts at or before
-        // now); at worst the first entry is the next one, still within the hour. A gap over
-        // an hour means the panel is clock-shifted - estimate the shift to the nearest
-        // half-hour and cache it, so every channel's guide agrees with the device clock.
-        val shift = if (gap > 3600L) {
-            (Math.round(gap / 1800.0).toLong() * 1800L).coerceIn(3600L, 14 * 3600L)
-        } else 0L
+        // The panel believes its first listing is on air now, so the true shift S (the
+        // amount subtracted from every timestamp) lies in [start-now, stop-now]: the
+        // corrected window must contain the device clock. Real zone offsets are whole
+        // hours almost everywhere (half/quarter hours exist), so pick the coarsest
+        // grid that lands in the interval, smallest absolute value first - a
+        // spec-compliant panel (0 in interval) measures 0, a panel writing its local
+        // wall clock as UTC measures its zone offset *whatever the programme's age*,
+        // in either direction. The previous gap>1h threshold missed exactly the
+        // common case: a +1h-shifted panel whose current programme started minutes
+        // ago reads a gap under an hour and measured as "no shift", leaving the
+        // guide an hour out. Ambiguous only for very long programmes, where the
+        // smallest-|S| preference keeps the spec-compliant answer.
+        val lo = maxOf(first.startTimestamp - now, -14 * 3600L)
+        val hi = minOf(first.stopTimestamp - now, 14 * 3600L)
+        val shift = listOf(3600L, 1800L, 900L)
+            .firstNotNullOfOrNull { step ->
+                val firstMultiple = ceilDiv(lo, step) * step
+                val candidates = generateSequence(firstMultiple) { it + step }
+                    .takeWhile { it <= hi }.toList()
+                candidates.minByOrNull { kotlin.math.abs(it) }
+            } ?: 0L
         epgShiftSecondsCache[serverUrl] = shift
+        android.util.Log.i(
+            "LumoraPerf",
+            "epgShift: server=$serverUrl shift=$shift window=[$lo,$hi] first=${first.startTimestamp}..${first.stopTimestamp} now=$now",
+        )
         return shift
     }
+
+
+    private fun ceilDiv(value: Long, step: Long): Long =
+        if (value >= 0) (value + step - 1) / step else value / step
 
     /**
      * The listings in an `epg_listings` array, with the panel's own text conventions undone.
@@ -321,6 +352,7 @@ class XtreamClient(private val client: OkHttpClient) {
         val encoded = epgTextIsEncoded(serverUrl, raw.map { it.title })
         return raw.mapNotNull { listing ->
             val title = decodeEpgText(listing.title, encoded) ?: return@mapNotNull null
+            if (PLACEHOLDER_EPG_TITLE.matches(title.trim())) return@mapNotNull null
             EpgProgram(
                 title = title,
                 startTimestamp = listing.start,

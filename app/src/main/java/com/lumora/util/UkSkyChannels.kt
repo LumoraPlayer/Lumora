@@ -295,7 +295,7 @@ internal object UkSkyChannels {
     internal val REGION_TOKENS = setOf(
         "london", "england", "scotland", "wales", "ulster", "granada", "anglia",
         "meridian", "yorkshire", "border", "grampian", "westcountry",
-        "tyne", "tees", "northern", "ireland", "islands", "north", "south", "east",
+        "tyne", "tees", "northern", "ireland", "ni", "islands", "north", "south", "east",
         "west", "midlands", "lincolnshire", "cumbria",
     )
 

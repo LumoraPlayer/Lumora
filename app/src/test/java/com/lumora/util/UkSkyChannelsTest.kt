@@ -65,6 +65,16 @@ class UkSkyChannelsTest {
     }
 
     @Test
+    fun `itv be is its own channel, not itv`() {
+        // The bare [itv] entry must not swallow channels that merely contain it.
+        assertEquals(-1, idx("UK: ITV BE HD"))
+        assertEquals(-1, idx("ITV Be"))
+        // Generic dressing around a real entry still matches.
+        assertEquals(idx("5 HD"), idx("UK: CHANNEL 5 4K"))
+        assertEquals(idx("Premier Sports 1 HD"), idx("PRIME: PREMIER SPORTS 1 RAW"))
+    }
+
+    @Test
     fun `non-Sky channels do not match`() {
         assertFalse(UkSkyChannels.matches("HBO HD"))
         assertFalse(UkSkyChannels.matches("Random US Channel"))

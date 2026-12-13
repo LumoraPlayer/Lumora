@@ -13,6 +13,7 @@ import com.lumora.model.Channel
 import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
 import com.lumora.util.CountryLineups
+import com.lumora.util.liveQualityScore
 import com.lumora.util.isAdultCategory
 import com.lumora.util.groupLiveQualityVersions
 import com.lumora.util.withoutBackupOnlyGroups
@@ -420,7 +421,8 @@ internal fun MainActivity.renderLivePartial() {
             val filtered = if (countryLineup != null) {
                 filteredUnordered
                     .sortedBy { countryLineup.indexOf(it.name) }
-                    .distinctBy { countryLineup.indexOf(it.name) }
+                    .groupBy { countryLineup.indexOf(it.name) }.values
+                    .map { group -> group.maxByOrNull { liveQualityScore(it.name) } ?: group.first() }
             } else {
                 filteredUnordered
             }

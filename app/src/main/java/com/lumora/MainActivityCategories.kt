@@ -30,6 +30,7 @@ import com.lumora.model.MediaType
 import com.lumora.anime.AnimeCatalogClient
 import com.lumora.parser.XtreamClient
 import com.lumora.util.CountryLineups
+import com.lumora.util.liveQualityScore
 import com.lumora.util.deriveBrandCategories
 import com.lumora.util.groupCategories
 import com.lumora.util.normalizeLiveChannelKey
@@ -1977,9 +1978,14 @@ internal suspend fun MainActivity.applyCategoryFilter(
             // the top of the guide with copies of the same channel.
             val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
             val filtered = if (countryLineup != null) {
+                // One row per lineup entry, best-quality copy winning (the same pick
+                // the quality grouping makes in the guide at large): first-in-list
+                // would surface whichever variant the provider happened to list
+                // first - an HD copy ahead of its RAW/4K sibling.
                 filteredUnordered
                     .sortedBy { countryLineup.indexOf(it.name) }
-                    .distinctBy { countryLineup.indexOf(it.name) }
+                    .groupBy { countryLineup.indexOf(it.name) }.values
+                    .map { group -> group.maxByOrNull { liveQualityScore(it.name) } ?: group.first() }
             } else {
                 filteredUnordered
             }
@@ -2799,8 +2805,10 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *     on its Regions locality.
  *  19: (trace build) country-bucket perf lines.
  *  20: Germany/Italy/Portugal/Greece country rows join the set.
- *  21: Ireland row joins - Irish Saorview order ahead of the shared UK lineup. */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 21
+ *  21: Ireland row joins - Irish Saorview order ahead of the shared UK lineup.
+ *  22: lineup subsequence matches must have only generic tokens outside the matched
+ *     window (ITV BE no longer files under ITV). */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 22
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */
