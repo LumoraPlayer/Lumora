@@ -145,7 +145,14 @@ class PluginStoreManager(
     suspend fun fetchScriptText(fileUrl: String): String? = withContext(Dispatchers.IO) { fetchText(fileUrl) }
 
     private fun fetchText(url: String): String? = try {
-        val request = Request.Builder().url(url).build()
+        // Always revalidate against the store: the shared client's disk cache otherwise
+        // serves a just-published catalog/script from its stored response for minutes
+        // (GitHub raw caches at the edge too), so a plugin Run's store refresh silently
+        // reinstalls the previous copy - a published script fix then takes effect on
+        // nobody's device until the cache happens to expire.
+        val request = Request.Builder().url(url)
+            .header("Cache-Control", "no-cache")
+            .build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             // Bounded, like the JS host's own reads (see JsHostImpl.MAX_RESPONSE_BYTES):

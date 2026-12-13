@@ -20,12 +20,31 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import com.lumora.data.remote.RequestPacingInterceptor
 
-/** The app-wide client, resolved lazily: the constructor default below is evaluated at the
- *  first engine built without an explicit client (production paths reach that only after
- *  Application.onCreate has set BaseApplication.instance), and every JVM unit test passes its
- *  own client - so nothing test-hostile ever touches this lookup. */
-private val sharedHttpClient: OkHttpClient by lazy { BaseApplication.instance.okHttpClient }
+/** The client plugin scripts run on, resolved lazily: the constructor default below is
+ *  evaluated at the first engine built without an explicit client (production paths reach
+ *  that only after Application.onCreate has set BaseApplication.instance), and every JVM
+ *  unit test passes its own client - so nothing test-hostile ever touches this lookup.
+ *
+ *  Derived from the app-wide client (same connection pool and dispatcher) but without its
+ *  HTTP cache and pacing brake, and speaking HTTP/1.1 only. A discovery script owns its
+ *  own call sequence and fallbacks (the Reddit scanner mints a token, lists, then falls
+ *  back per subreddit), and the shared client's RequestPacer parks a whole host after one
+ *  429 - fail-fasting every later plugin request to that host inside the same run without
+ *  it reaching the network (an RSS 429 killed the token mints for every fallback
+ *  subreddit). The disk cache likewise must not sit under script calls: a stored
+ *  error/block response can be replayed as if the host had just answered it again. This
+ *  is the transport the reference clients these scripts are ported from use - plain
+ *  http.get/post, no cache, no shared brake. */
+private val pluginHttpClient: OkHttpClient by lazy {
+    BaseApplication.instance.okHttpClient.newBuilder().apply {
+        interceptors().removeAll { it is RequestPacingInterceptor }
+        cache(null)
+        protocols(listOf(Protocol.HTTP_1_1))
+    }.build()
+}
 
 /**
  * Runs a JS plugin script's `discover()`/`search()`/`resolve()` entry points, replacing
@@ -36,10 +55,12 @@ private val sharedHttpClient: OkHttpClient by lazy { BaseApplication.instance.ok
  * about. See [JsPluginContract] for the script-facing contract this drives.
  */
 class JsPluginEngine(
-    // Shared client instead of a bare OkHttpClient() per engine: engines are constructed per
-    // manager/feature, and each private one meant its own connection pool whose connections
-    // were never reused by anything else.
-    private val httpClient: OkHttpClient = sharedHttpClient,
+    // One derived client for every engine (see pluginHttpClient) instead of a bare
+    // OkHttpClient() per engine: engines are constructed per manager/feature, and each
+    // private one meant its own connection pool whose connections were never reused by
+    // anything else. The derivation only strips the app-wide client's cache/pacing, so
+    // the pool and dispatcher are still the shared ones.
+    private val httpClient: OkHttpClient = pluginHttpClient,
 ) {
 
     /**

@@ -56,6 +56,14 @@ package com.lumora.plugin.js
  * [com.lumora.plugin.js.JsHostImpl] applies it with OkHttp's `callTimeout`, so a discovery script
  * live-testing many providers can fail a dead host fast instead of waiting out the shared
  * client's 30s connect / 60s read timeouts on every one. Omitted, the client defaults apply.
+ *
+ * `host.sleep(ms)` blocks the script for up to 60 seconds, for pacing between calls to a
+ * rate-limited host the way a human paging through results would pace them.
+ *
+ * `host.httpGetBytes(url, headers?, timeoutMs?)` is `host.httpGet` with the response body
+ * returned as base64 of the raw bytes (`{status, body}`), for binary payloads a JS string
+ * can't hold; `host.gunzipBase64(b64)` gunzips such a body to a UTF-8 string (null on
+ * failure or an over-limit output).
  */
 object JsPluginContract {
 

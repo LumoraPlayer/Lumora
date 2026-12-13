@@ -326,6 +326,28 @@ internal suspend fun MainActivity.applyVodContent(content: MainActivity.FilmsSer
         seriesShelfAdapter.submitList(seriesShelves)
         filmsShelfAdapter.submitList(filmShelves)
         if (showingHome) homeShelfAdapter.submitList(buildHomeShelves())
+        // First-paint sidebar: the shelves above land in this same frame, but the rail
+        // stayed an empty (visible) shell until selectTab's category build submitted -
+        // on a cold Series/Films start that was seconds of blank sidebar, then a pop-in
+        // when the synthetic rows landed. Submit the rows this content already carries
+        // now; the full build (synthetic Next Up/Continue/Newest prepended) replaces
+        // them by diff when it lands. Guarded to an empty rail so later publishes never
+        // downgrade a full list back to raw rows.
+        if (!showingHome && !showingDiscover && !showingDownloads && !showingSports &&
+            !showingCatchup && categoryAdapter.currentList.isEmpty()
+        ) {
+            val rows = when (activeTab) {
+                1 -> cachedSeriesCategoryRows
+                2 -> cachedFilmCategoryRows
+                else -> null
+            }
+            perf(
+                "applyVodContent first-paint rows",
+                System.currentTimeMillis(),
+                "tab=$activeTab rows=${rows?.size ?: -1}",
+            )
+            if (!rows.isNullOrEmpty()) submitCategories(rows)
+        }
     }
 
 /** Merges one provider's freshly-fetched channels into allChannels, replacing anything

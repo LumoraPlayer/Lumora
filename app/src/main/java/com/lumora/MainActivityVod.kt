@@ -301,6 +301,11 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
             } else {
                 content.filmList.isNotEmpty()
             }
+            perf(
+                "restoreCachedVodStartScreen",
+                System.currentTimeMillis(),
+                "tab=$tab hasContent=$hasStartContent seriesRows=${content.seriesCategoryRows.size} filmRows=${content.filmCategoryRows.size} current=${categoryAdapter.currentList.size}",
+            )
             if (
                 hasStartContent &&
                 pendingStartScreen == requestedScreen &&
@@ -308,6 +313,14 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
             ) {
                 takeStartScreen()
                 uiPainted = true
+                // Paint the rail with the shelves above (applyVodContent's first-paint
+                // submit keys off activeTab, which still names the pre-selectTab tab
+                // here). selectTab's full category build replaces these raw rows by
+                // diff - Next Up/Continue/Newest prepend - moments later.
+                val startRows = if (tab == 1) content.seriesCategoryRows else content.filmCategoryRows
+                if (startRows.isNotEmpty() && categoryAdapter.currentList.isEmpty()) {
+                    submitCategories(startRows)
+                }
                 selectTab(tab)
             }
         }
@@ -354,8 +367,15 @@ internal suspend fun MainActivity.refreshVisibleVodTabAfterBuild() {
         selectedBrandChannelIds = selected.channelIds.ifEmpty { null }
         selectedCategoryIds = if (selected.channelIds.isNotEmpty()) null else selected.matchIds
     }
-    submitCategories(categories)
-    applyCategoryFilter(focusFirstLiveChannel = false)
+    // Identical rows to what's already on the rail (the common cold-start case: the
+    // cached snapshot's categories are the fresh build's too) - re-submitting and
+    // re-filtering only replays the same lists through DiffUtil and the grid, which
+    // reads as the whole screen reloading a few seconds after opening. The shelves
+    // the pane shows were already applied by applyVodContent before this ran.
+    if (categories != categoryAdapter.currentList) {
+        submitCategories(categories)
+        applyCategoryFilter(focusFirstLiveChannel = false)
+    }
     binding.contentRow.visibility = View.VISIBLE
     setStatus("", visible = false)
     applyStatus()
@@ -917,7 +937,12 @@ internal suspend fun MainActivity.applyVodTabFilter(
             }
             hideContentEmptyState(restoreFocusTo = recycler)
             vodGridType = null
-            recycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
+            // A fresh LayoutManager forfeits scroll/focus state on every re-apply - a
+            // catalogue build landing under the open tab then read as a full reload of
+            // the screen. Keep the existing one while shelves are already showing.
+            if (recycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager) {
+                recycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
+            }
             recycler.bindAdapterIfChanged(shelfAdapter)
             shelfAdapter.submitList(shelves)
         }

@@ -13,7 +13,10 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okio.Buffer
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
 
 class JsPluginEngineTest {
 
@@ -202,6 +205,47 @@ class JsPluginEngineTest {
             assertEquals(1, results.size)
             assertEquals("Found Some Title", results[0].title)
             assertEquals(12, results[0].seeders)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `httpGetBytes plus gunzipBase64 round-trips a gzipped body`() = runBlocking {
+        // The Reddit scanner's Cloud Vault fallback downloads a gzipped CSV database:
+        // httpGet's UTF-8 decode would corrupt the compressed bytes, so the bytes come
+        // back base64 and gunzipBase64 decompresses them host-side.
+        val payload = "http://panel.example:8080"
+        val gz = ByteArrayOutputStream().also { out ->
+            GZIPOutputStream(out).use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody(Buffer().write(gz)))
+        server.start()
+        try {
+            val engine = JsPluginEngine(OkHttpClient())
+            val script = """
+                function discover(host) {
+                    const resp = host.httpGetBytes("${server.url("/vault.csv.gz")}", {});
+                    const text = resp.status === 200 ? host.gunzipBase64(resp.body) : null;
+                    const bad = host.gunzipBase64("aGVsbG8=");
+                    host.reportProgress("status=" + resp.status + " bad=" + (bad === null ? "null" : "bad"));
+                    if (text) {
+                        host.reportCandidate({ type: "xtream", label: "Vault - panel.example", url: text });
+                    }
+                }
+            """.trimIndent()
+            val progress = mutableListOf<String>()
+            val candidates = mutableListOf<DiscoveredProvider>()
+            val result = engine.runDiscovery(
+                script,
+                onProgress = { progress.add(it) },
+                onCandidate = { candidates.add(it) },
+            )
+            assertTrue(result is DiscoveryResult.Finished)
+            assertEquals(listOf("status=200 bad=null"), progress)
+            assertEquals(1, candidates.size)
+            assertEquals(payload, candidates[0].url)
         } finally {
             server.shutdown()
         }

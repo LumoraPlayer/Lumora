@@ -10,8 +10,10 @@ import com.whl.quickjs.wrapper.JSArray
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
@@ -36,6 +38,21 @@ import java.util.concurrent.TimeUnit
  * existing `status < 200` success check.
  */
 private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+/**
+ * Cap on one `host.sleep(ms)` call. A script pauses to let a rate-limited host's window
+ * pass (the Reddit scanner between subreddits - its reference client gets those pauses
+ * free from a human paging between calls); the cap stops a script parking the discovery
+ * thread - and with it the app's discovery timeout - indefinitely.
+ */
+private const val MAX_SLEEP_MS = 60_000L
+
+/**
+ * Cap on `host.gunzipBase64` output. The vault database the Reddit scanner falls back to
+ * decompresses to a couple of MB of CSV; 16 MB leaves generous headroom while a zip-bomb
+ * body still fails to null instead of filling the heap on a TV stick.
+ */
+private const val MAX_GUNZIP_BYTES = 16L * 1024 * 1024
 
 /**
  * The `host` object bound into every JS plugin script's globalThis. Replaces the Bundle
@@ -76,16 +93,19 @@ class JsHostImpl(
         token?.let { host.setProperty("token", it) }
 
         host.setProperty("httpGet", JSCallFunction { args -> httpGet(context, args) })
+        host.setProperty("httpGetBytes", JSCallFunction { args -> httpGetBytes(context, args) })
         host.setProperty("httpGetAll", JSCallFunction { args -> httpGetAll(context, args) })
         host.setProperty("httpPost", JSCallFunction { args -> httpPost(context, args) })
         host.setProperty("reportProgress", JSCallFunction { args -> reportProgress(args); null })
         host.setProperty("reportCandidate", JSCallFunction { args -> reportCandidate(args); null })
         host.setProperty("reportResult", JSCallFunction { args -> reportResult(args); null })
         host.setProperty("log", JSCallFunction { args -> log(args); null })
+        host.setProperty("sleep", JSCallFunction { args -> sleep(args); null })
         host.setProperty("aesCbcDecrypt", JSCallFunction { args -> aesCbcDecrypt(args) })
         host.setProperty("pbkdf2Sha512", JSCallFunction { args -> pbkdf2Sha512(args) })
         host.setProperty("md5", JSCallFunction { args -> md5(args) })
         host.setProperty("base64Decode", JSCallFunction { args -> base64Decode(args) })
+        host.setProperty("gunzipBase64", JSCallFunction { args -> gunzipBase64(args) })
         host.setProperty("base64Encode", JSCallFunction { args -> base64Encode(args) })
         host.setProperty("base64Slice", JSCallFunction { args -> base64Slice(args) })
         host.setProperty("base64Concat", JSCallFunction { args -> base64Concat(args) })
@@ -129,6 +149,23 @@ class JsHostImpl(
             headers.forEach { (k, v) -> header(k, v.toString()) }
         }.get().build()
         execute(context, request, timeoutOf(args.getOrNull(2)))
+    }.getOrElse { failedResponse(context, "GET", url = args.getOrNull(0) as? String, it) }
+
+    /**
+     * Like [httpGet], but the returned body is the raw response bytes base64-encoded
+     * instead of a UTF-8 string. [httpGet]'s decode is lossy on binary payloads (a
+     * gzipped database download reaches the script as replacement characters and can
+     * never be decompressed there); this hands the script the exact bytes so
+     * [gunzipBase64] can work on them. Same `{status, body}` shape, same timeout
+     * argument, same never-throws contract.
+     */
+    private fun httpGetBytes(context: QuickJSContext, args: Array<out Any?>): JSObject = runCatching {
+        val url = args[0] as String
+        val headers = (args.getOrNull(1) as? JSObject)?.toMap().orEmpty()
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v.toString()) }
+        }.get().build()
+        executeBytes(context, request, timeoutOf(args.getOrNull(2)))
     }.getOrElse { failedResponse(context, "GET", url = args.getOrNull(0) as? String, it) }
 
     private fun httpPost(context: QuickJSContext, args: Array<out Any?>): JSObject = runCatching {
@@ -213,6 +250,25 @@ class JsHostImpl(
      * of holding an unbounded body in memory (`body.string()` reads it all, and httpGetAll can
      * hold up to 8 of those at once on the budget TV sticks this targets).
      */
+    /** Raw bytes of [body], or null when the body is absent or exceeds [MAX_RESPONSE_BYTES]
+     *  (streamed, so an over-limit body never fully lands in memory). */
+    private fun readBoundedBytes(body: ResponseBody?): ByteArray? {
+        if (body == null) return null
+        var total = 0L
+        val buffer = ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val chunk = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                total += read
+                if (total > MAX_RESPONSE_BYTES) return null
+                buffer.write(chunk, 0, read)
+            }
+        }
+        return buffer.toByteArray()
+    }
+
     private fun readBoundedBody(body: ResponseBody?): String? {
         if (body == null) return ""
         var total = 0L
@@ -264,6 +320,44 @@ class JsHostImpl(
      * read timeouts, which a script probing many dead hosts cannot afford to wait out one by one.
      */
     private fun timeoutOf(raw: Any?): Long? = (raw as? Number)?.toLong()?.takeIf { it > 0 }
+
+    /** `host.sleep(ms)`: blocks the script's thread for up to [MAX_SLEEP_MS]. Runs on the
+     *  QuickJS owning thread like every other host call; an interrupt (the engine tearing
+     *  the run down) restores the flag and returns instead of throwing past the script. */
+    private fun sleep(args: Array<out Any?>) {
+        val ms = (args.getOrNull(0) as? Number)?.toLong()?.coerceIn(0L, MAX_SLEEP_MS) ?: 0L
+        if (ms <= 0L) return
+        try {
+            Thread.sleep(ms)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    /** [execute]'s twin for [httpGetBytes]: the result body is the raw response bytes,
+     *  base64-encoded, instead of a lossy UTF-8 decode. An over-limit body fails the same
+     *  way [execute] fails one: `{status: 0, body: ""}`. */
+    private fun executeBytes(context: QuickJSContext, request: Request, timeoutMs: Long? = null): JSObject {
+        val call = if (timeoutMs != null) {
+            client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build().newCall(request)
+        } else {
+            client.newCall(request)
+        }
+        call.execute().use { response ->
+            PluginLog.d(TAG, "${request.method} ${SessionLog.redact(request.url.toString())} -> ${response.code} (${response.body?.contentLength() ?: -1} bytes)")
+            val bytes = if (response.body == null) ByteArray(0) else readBoundedBytes(response.body)
+            if (bytes == null) {
+                return failedResponse(
+                    context, request.method, request.url.toString(),
+                    IllegalStateException("response body exceeded $MAX_RESPONSE_BYTES bytes")
+                )
+            }
+            val obj = context.createNewJSObject()
+            obj.setProperty("status", response.code)
+            obj.setProperty("body", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            return obj
+        }
+    }
 
     private fun failedResponse(context: QuickJSContext, method: String, url: String?, error: Throwable): JSObject {
         PluginLog.w(TAG, "$method ${url?.let(SessionLog::redact).orEmpty()} failed: ${error.javaClass.simpleName}")
@@ -370,6 +464,32 @@ class JsHostImpl(
 
     private fun base64Decode(args: Array<out Any?>): String? = runCatching {
         String(Base64.decode(args[0] as String, Base64.DEFAULT), Charsets.UTF_8)
+    }.getOrNull()
+
+    /** Gunzips base64-decoded [args][0] to a UTF-8 string, or null on any failure (not
+     *  gzip data, truncated stream, output over [MAX_GUNZIP_BYTES]). Paired with
+     *  [httpGetBytes] for scripts working on gzipped payloads - a JS string can't hold
+     *  the compressed bytes, and there is no zlib in the QuickJS build. */
+    private fun gunzipBase64(args: Array<out Any?>): String? = runCatching {
+        val bytes = Base64.decode(args[0] as String, Base64.DEFAULT)
+        val out = ByteArrayOutputStream()
+        var total = 0L
+        var exceeded = false
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
+            val chunk = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                total += read
+                if (total > MAX_GUNZIP_BYTES) {
+                    exceeded = true
+                    break
+                }
+                out.write(chunk, 0, read)
+            }
+        }
+        // Charset-name overload, not toString(Charset): API 33+ only, see readBoundedBody.
+        if (exceeded) null else out.toString(Charsets.UTF_8.name())
     }.getOrNull()
 
     private fun base64Encode(args: Array<out Any?>): String? = runCatching {

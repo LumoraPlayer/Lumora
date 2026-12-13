@@ -1436,6 +1436,15 @@ class MainActivity : AppCompatActivity() {
     /** The in-flight surgical live re-render launched by renderLivePartial(), if any -
      *  coalesces the near-simultaneous provider-completion re-renders into one pass. */
     internal var liveRenderJob: Job? = null
+    /** The in-flight category rebuild launched by rebuildCategoriesForActiveTab(), if any,
+     *  plus its result deferred and dirty flag. Startup fires that rebuild from many
+     *  async completions at once (provider merges, Next Up tile decorations, server list
+     *  arrivals); coalescing them trailing-edge turns a burst of full rebuilds - each
+     *  replaying the sidebar - into the running build plus at most one more with the
+     *  freshest state. Main-thread only, like the other render jobs above. */
+    internal var categoryRebuildJob: Job? = null
+    internal var categoryRebuildCycle: CompletableDeferred<List<CategoryFilter>>? = null
+    internal var categoryRebuildDirty: Boolean = false
     /** The catalogue's live half, read from Room starting at the top of onCreate so the
      *  query and Channel mapping overlap with layout inflation and the rest of the
      *  synchronous start-up instead of adding to the "Loading..." the user stares at.

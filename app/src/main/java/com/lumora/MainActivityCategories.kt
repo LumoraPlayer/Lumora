@@ -465,9 +465,36 @@ internal fun MainActivity.toggleProgramReminder(channel: Channel, program: Xtrea
  *  (see selectTab()'s default-Sports-category lookup) can do so without each intermediate
  *  lookup flashing onto the sidebar as a real, visible submitList(). */
 internal suspend fun MainActivity.rebuildCategoriesForActiveTab(): List<CategoryFilter> {
-    val categories = buildCategoriesForActiveTab()
-    submitCategories(categories)
-    return categories
+    // Coalesce bursts trailing-edge (see categoryRebuildJob): a caller arriving while a
+    // build is running marks it dirty and joins its result; the running build then does
+    // exactly one more pass with the freshest state instead of every async completion
+    // (provider merge, tile decoration batch, server list arrival) paying a full build
+    // and a sidebar replay of its own. Joiners get that trailing pass's result - never
+    // older than their own trigger.
+    categoryRebuildJob?.let { running ->
+        if (running.isActive) {
+            categoryRebuildDirty = true
+            categoryRebuildCycle?.let { return it.await() }
+        }
+    }
+    val cycle = CompletableDeferred<List<CategoryFilter>>()
+    categoryRebuildCycle = cycle
+    val job = scope.launch {
+        try {
+            var categories = buildCategoriesForActiveTab().also { submitCategories(it) }
+            while (categoryRebuildDirty) {
+                categoryRebuildDirty = false
+                categories = buildCategoriesForActiveTab().also { submitCategories(it) }
+            }
+            cycle.complete(categories)
+        } catch (t: Throwable) {
+            // Delivered to every awaiter of this cycle; not rethrown - the job's own
+            // uncaught path would report it a second time.
+            cycle.completeExceptionally(t)
+        }
+    }
+    categoryRebuildJob = job
+    return cycle.await()
 }
 
 /** Just the sidebar-render step, split out so a caller that already has a freshly-built
@@ -498,6 +525,18 @@ internal fun MainActivity.submitCategories(categories: List<CategoryFilter>) {
         2 -> R.id.tabFilms
         else -> R.id.tabLive
     }
+    // Identical rows to what's already committed: startup fires this repeatedly as
+    // provider merges and Next Up tile decorations land (each rebuild is seconds of
+    // work here), and re-submitting the same list through AsyncListDiffer replays the
+    // rail - the visible "whole thing reloads a few seconds after opening". The
+    // selection highlight is already correct for this list, so nothing is lost.
+    val equalToCurrent = categories == categoryAdapter.currentList
+    perf(
+        "submitCategories",
+        System.currentTimeMillis(),
+        "tab=$activeTab rows=${categories.size} current=${categoryAdapter.currentList.size} skipped=$equalToCurrent",
+    )
+    if (equalToCurrent) return
     // submitList uses AsyncListDiffer which commits the list asynchronously.
     // Set the selected highlight only after the list is committed, otherwise
     // the diff callback can reset the adapter's selected state.
