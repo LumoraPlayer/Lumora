@@ -76,4 +76,24 @@ internal object EpgTextEncoding {
      */
     fun panelEncodes(encodedSamples: Int, totalSamples: Int): Boolean =
         totalSamples >= MIN_SAMPLES && encodedSamples * 2 >= totalSamples
+
+    /**
+     * Per-value decoding for batches too small to decide the panel's habit (a short
+     * EPG's handful of titles, XMLTV feeds with no panel concept at all). Conservative
+     * by design: the value must be base64-shaped, at least [MIN_STRONG_LENGTH] long
+     * (short accidents like "Live" stay far below it), and decode to clean plausible
+     * text - the same guards the batch decision uses, minus the vote. A plain title
+     * that is valid base64 but decodes to non-text ("SkyNewsToday" -> control bytes)
+     * is returned exactly as it arrived.
+     */
+    fun decodeStrong(value: String, decode: (String) -> String?): String {
+        if (value.length < MIN_STRONG_LENGTH || !isBase64Shaped(value)) return value
+        val decoded = decode(value) ?: return value
+        return if (isCleanText(decoded) && isPlausibleTitle(decoded)) decoded else value
+    }
+
+    /** Shortest value the per-value fallback will decode - long enough that a plain
+     *  programme title being valid base64 by accident is vanishingly unlikely to also
+     *  decode to clean plausible text. */
+    const val MIN_STRONG_LENGTH = 8
 }

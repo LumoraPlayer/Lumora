@@ -2,6 +2,7 @@
 package com.lumora.data.parser
 
 import android.util.Log
+import com.lumora.parser.EpgTextEncoding
 import com.lumora.util.normalizeLiveChannelKey
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -289,9 +290,9 @@ object XmltvParser {
                             } else {
                                 val parsedProgramme = XmltvProgramme(
                                     channel = channel,
-                                    title = title,
-                                    subTitle = subTitle,
-                                    description = desc,
+                                    title = decodeStrongText(title),
+                                    subTitle = subTitle?.let { decodeStrongText(it) },
+                                    description = desc?.let { decodeStrongText(it) },
                                     startTimestamp = parseXmltvDate(start),
                                     stopTimestamp = parseXmltvDate(stop),
                                     category = category,
@@ -368,6 +369,20 @@ object XmltvParser {
             else -> markBuffer
         }
     }
+
+    /**
+     * Undoes base64 text encoding on one programme text when the evidence is strong
+     * (see [EpgTextEncoding.decodeStrong]). Some XMLTV exports base64-encode titles
+     * and descriptions wholesale; XMLTV has no panel habit to vote on, so unlike the
+     * Xtream path this is purely per-value - a plain title that is not strongly
+     * base64-shaped text comes back exactly as it arrived.
+     */
+    internal fun decodeStrongText(value: String): String =
+        EpgTextEncoding.decodeStrong(value) { v ->
+            runCatching {
+                String(android.util.Base64.decode(v, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull()
+        }
 
     /**
      * Parses an XMLTV timestamp to unix seconds, or 0 if it isn't one.

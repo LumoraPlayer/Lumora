@@ -350,6 +350,10 @@ class XtreamClient(private val client: OkHttpClient) {
             RawEpgListing(title, start, stop, obj.optString("description", ""))
         }
         val encoded = epgTextIsEncoded(serverUrl, raw.map { it.title })
+        android.util.Log.i(
+            "LumoraPerf",
+            "parseEpgListings: raw=${raw.size} encoded=$encoded server=$serverUrl",
+        )
         return raw.mapNotNull { listing ->
             val title = decodeEpgText(listing.title, encoded) ?: return@mapNotNull null
             if (PLACEHOLDER_EPG_TITLE.matches(title.trim())) return@mapNotNull null
@@ -377,12 +381,18 @@ class XtreamClient(private val client: OkHttpClient) {
      * are not in the base64 alphabet at all, so they fail that test; an encoding panel's
      * are base64 by construction.
      */
-    private fun epgTextIsEncoded(serverUrl: String?, rawTitles: List<String>): Boolean {
-        if (serverUrl == null) return false
+    /**
+     * The panel's encoding habit: true/false once decided (and cached), null while a
+     * batch this small cannot decide it - callers then fall back to the strong
+     * per-value decode in [EpgTextEncoding.decodeStrong] instead of showing raw
+     * base64 from short-EPG responses, which are all under the sample minimum.
+     */
+    private fun epgTextIsEncoded(serverUrl: String?, rawTitles: List<String>): Boolean? {
+        if (serverUrl == null) return null
         epgTextEncodedCache[serverUrl]?.let { return it }
         val samples = rawTitles.filter { it.isNotBlank() }
         // Too few titles to tell a panel's habit from a coincidence.
-        if (samples.size < EpgTextEncoding.MIN_SAMPLES) return false
+        if (samples.size < EpgTextEncoding.MIN_SAMPLES) return null
         val encoded = samples.count { looksLikeBase64Text(it) }
         val answer = EpgTextEncoding.panelEncodes(encoded, samples.size)
         epgTextEncodedCache[serverUrl] = answer
@@ -410,13 +420,19 @@ class XtreamClient(private val client: OkHttpClient) {
      * a value that is not base64-shaped is left alone - a panel that encodes some titles
      * and not others still reads correctly.
      */
-    private fun decodeEpgText(value: String, encoded: Boolean): String? {
+    private fun decodeEpgText(value: String, encoded: Boolean?): String? {
         if (value.isBlank()) return null
-        if (!encoded) return value
+        if (encoded == false) return value
         if (!EpgTextEncoding.isBase64Shaped(value)) return value
-        val decoded = runCatching {
-            String(android.util.Base64.decode(value, android.util.Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrNull() ?: return value
+        val decode: (String) -> String? = { v ->
+            runCatching {
+                String(android.util.Base64.decode(v, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull()
+        }
+        // Undecided panel: only strongly-evidenced values decode (see decodeStrong);
+        // a decided encoding panel decodes every shaped value as before.
+        if (encoded == null) return EpgTextEncoding.decodeStrong(value, decode)
+        val decoded = decode(value) ?: return value
         return decoded.ifBlank { value }
     }
 
