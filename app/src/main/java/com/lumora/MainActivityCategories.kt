@@ -397,7 +397,17 @@ internal fun MainActivity.refreshSeriesShelvesIfShowing() {
     // shelf to whatever happened to be resident. Keep the DB-built shelf and only rebuild the
     // lead, which is the part playback actually changes.
     val newestShelf = seriesShelves.firstOrNull { it.categoryId == NEWEST_CATEGORY_ID }
-    val shelves = seriesPersonalShelves(favoriteSeries) +
+    // Next Up carry-through (as in refreshVodLead/buildVodTab): a refresh landing before
+    // the decorations did must not drop the section the pane is already showing.
+    val hadPersonalShelf = seriesShelves.any { it.sections != null }
+    val shelves = seriesPersonalShelves(
+        favoriteSeries,
+        seriesUpNextItems().ifEmpty {
+            seriesShelves.personalSectionItems(
+                getString(R.string.category_next_up), UP_NEXT_CATEGORY_ID
+            )
+        },
+    ) +
         shelvesFromCategoryRows(cachedSeriesCategoryRows, seriesList)
             .let { s -> (if (newestShelf == null) s else listOf(newestShelf) + s) }
     seriesShelves = shelves
@@ -405,6 +415,15 @@ internal fun MainActivity.refreshSeriesShelvesIfShowing() {
         // Watched ticks and resume bars are drawn from store state at bind time; without
         // this a content-equal diff leaves them stale after a watched toggle.
         seriesShelfAdapter.notifyItemRangeChanged(0, seriesShelfAdapter.itemCount)
+        // The personal shelf inserting at the top while the pane sits scrolled down puts
+        // it above the viewport - invisible until the viewer presses up. When nobody is
+        // focused in the pane yet (cold start), returning to the top is the honest
+        // position; a viewer already browsing keeps theirs.
+        if (!hadPersonalShelf && shelves.firstOrNull()?.sections != null &&
+            !binding.seriesContent.hasFocus()
+        ) {
+            binding.seriesContent.scrollToPosition(0)
+        }
     }
 }
 

@@ -332,11 +332,18 @@ internal suspend fun MainActivity.applyVodContent(content: MainActivity.FilmsSer
         // when the synthetic rows landed. Submit the rows this content already carries
         // now; the full build (synthetic Next Up/Continue/Newest prepended) replaces
         // them by diff when it lands. Guarded to an empty rail so later publishes never
-        // downgrade a full list back to raw rows.
+        // downgrade a full list back to raw rows. The tab whose rows these are falls
+        // back to the pending start screen: when the catalogue load wins the race
+        // against the cached-start-screen restore, activeTab still names the pre-select
+        // tab here and keying off it alone left the rail blank until the full build.
         if (!showingHome && !showingDiscover && !showingDownloads && !showingSports &&
             !showingCatchup && categoryAdapter.currentList.isEmpty()
         ) {
-            val rows = when (activeTab) {
+            val paintTab = when (activeTab) {
+                1, 2 -> activeTab
+                else -> startScreenTab(pendingStartScreen.orEmpty())
+            }
+            val rows = when (paintTab) {
                 1 -> cachedSeriesCategoryRows
                 2 -> cachedFilmCategoryRows
                 else -> null
@@ -344,9 +351,15 @@ internal suspend fun MainActivity.applyVodContent(content: MainActivity.FilmsSer
             perf(
                 "applyVodContent first-paint rows",
                 System.currentTimeMillis(),
-                "tab=$activeTab rows=${rows?.size ?: -1}",
+                "tab=$activeTab paintTab=$paintTab rows=${rows?.size ?: -1}",
             )
-            if (!rows.isNullOrEmpty()) submitCategories(rows)
+            if (!rows.isNullOrEmpty()) {
+                // The rail's adapter is otherwise bound by classifyAndShow, which the
+                // cached paint can beat here - submitting rows to an unbound differ
+                // committed them invisibly until that bind landed seconds later.
+                binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
+                submitCategories(rows)
+            }
         }
     }
 

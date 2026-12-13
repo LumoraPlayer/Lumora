@@ -1952,7 +1952,15 @@ internal fun sameShowAs(a: Channel, b: Channel): Boolean {
  * source they were browsing. Here every group carries its own title inline, so the row
  * cannot lie about what each collection is.
  */
-internal fun MainActivity.seriesPersonalShelves(favourites: List<Channel>): List<ContentShelf> {
+internal fun MainActivity.seriesPersonalShelves(
+    favourites: List<Channel>,
+    /** Next Up items to show verbatim instead of deriving them now. The cached-content
+     *  refresh passes the snapshot's own Next Up items when the fresh derivation is
+     *  still empty (its decorations/server lists land seconds after the first paint),
+     *  so the section is on screen from the first frame instead of inserting at the
+     *  top - shoving every shelf below it - when the derivation first lands. */
+    nextUpOverride: List<Channel>? = null,
+): List<ContentShelf> {
     val sections = mutableListOf<ContentShelfSection>()
     val hidden = getHiddenCategories(1)
     val continueItems = seriesContinueItems()
@@ -1963,7 +1971,7 @@ internal fun MainActivity.seriesPersonalShelves(favourites: List<Channel>): List
             categoryId = CONTINUE_WATCHING_CATEGORY_ID,
         )
     }
-    val nextUp = seriesUpNextItems()
+    val nextUp = nextUpOverride ?: seriesUpNextItems()
     if (nextUp.isNotEmpty() && UP_NEXT_CATEGORY_ID !in hidden) {
         sections += ContentShelfSection(
             getString(R.string.category_next_up),

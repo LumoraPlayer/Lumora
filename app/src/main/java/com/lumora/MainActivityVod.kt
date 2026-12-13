@@ -319,6 +319,7 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
                 // diff - Next Up/Continue/Newest prepend - moments later.
                 val startRows = if (tab == 1) content.seriesCategoryRows else content.filmCategoryRows
                 if (startRows.isNotEmpty() && categoryAdapter.currentList.isEmpty()) {
+                    binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
                     submitCategories(startRows)
                 }
                 selectTab(tab)
@@ -467,9 +468,22 @@ private fun MainActivity.refreshVodLead(content: MainActivity.FilmsSeriesContent
             shelf.title in personalTitles ||
             shelf.categoryId in personalCategoryIds
     }
+    // Series Next Up derives from tile decorations and server lists that land after
+    // this cached first paint; carry the snapshot's own Next Up items through when the
+    // derivation is still empty (the same fallback favourites/watchlist use above) so
+    // the section exists from the first frame and later updates are in-place diffs,
+    // not a top-of-pane insertion that shifts every shelf down.
+    val derivedNextUp = seriesUpNextItems()
+    val cachedNextUp = content.seriesShelves.personalSectionItems(nextUpTitle, UP_NEXT_CATEGORY_ID)
+    val seriesNextUp = derivedNextUp.ifEmpty { cachedNextUp }
+    perf(
+        "refreshVodLead nextUp",
+        System.currentTimeMillis(),
+        "derived=${derivedNextUp.size} cached=${cachedNextUp.size} final=${seriesNextUp.size} snapshotShelves=${content.seriesShelves.size}",
+    )
     return content.copy(
         filmShelves = filmPersonalShelves(favouriteFilms, watchlistFilms) + withoutPersonal(content.filmShelves),
-        seriesShelves = seriesPersonalShelves(favoriteSeries) + withoutPersonal(content.seriesShelves)
+        seriesShelves = seriesPersonalShelves(favoriteSeries, seriesNextUp) + withoutPersonal(content.seriesShelves)
     )
 }
 
@@ -564,7 +578,19 @@ private suspend fun MainActivity.buildVodTab(tab: Int, type: MediaType, rowsOnly
         if (tab == 1) {
             // Separate personal rows again: Continue Watching must not fold in next-up or
             // starred shows, or it stops matching the sidebar filter of the same name.
-            addAll(seriesPersonalShelves(favoriteSeries))
+            // Next Up carry-through, as in refreshVodLead: decorations/server lists may
+            // not have landed by the time this build reads them, and deriving empty here
+            // dropped the section the cached paint had just shown - it then re-inserted
+            // at the top seconds later, shoving the pane down under the viewer.
+            val previousNextUp = vodContentCache?.content?.seriesShelves
+                ?.personalSectionItems(getString(R.string.category_next_up), UP_NEXT_CATEGORY_ID)
+                .orEmpty()
+            addAll(
+                seriesPersonalShelves(
+                    favoriteSeries,
+                    seriesUpNextItems().ifEmpty { previousNextUp },
+                )
+            )
         } else if (tab == 2) {
             // The Films poster gets the same sectioned personal line as the Series one:
             // Continue Watching, the film watchlist (Next Up) and Favourites.
