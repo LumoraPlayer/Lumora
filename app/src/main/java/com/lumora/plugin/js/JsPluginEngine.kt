@@ -12,6 +12,7 @@ import com.lumora.plugin.TorrentResult
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
 import com.lumora.BaseApplication
+import com.lumora.diagnostics.SessionLog
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -117,7 +118,7 @@ class JsPluginEngine(
             client = httpClient,
             onProgress = { PluginLog.i(TAG, "discover progress: $it"); mainProgress(it) },
             onCandidate = {
-                PluginLog.i(TAG, "discover candidate: type=${it[JsPluginContract.KEY_TYPE]} url=${it[JsPluginContract.KEY_URL]}")
+                PluginLog.i(TAG, "discover candidate: type=${it[JsPluginContract.KEY_TYPE]} url=${SessionLog.redact(it[JsPluginContract.KEY_URL] as? String ?: "")}")
                 mainCandidate(it.toDiscoveredProvider())
             },
             onLog = { PluginLog.i(TAG, "script: $it") },

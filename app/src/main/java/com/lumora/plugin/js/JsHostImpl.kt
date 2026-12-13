@@ -5,6 +5,7 @@ package com.lumora.plugin.js
 // minSdk 25. DEFAULT on decode is the lenient equivalent of the java.util basic decoder;
 // NO_WRAP on encode matches it exactly (DEFAULT would inject line breaks every 76 chars).
 import android.util.Base64
+import com.lumora.diagnostics.SessionLog
 import com.whl.quickjs.wrapper.JSArray
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSObject
@@ -185,7 +186,7 @@ class JsHostImpl(
                         call.execute().use { resp ->
                             val body = readBoundedBody(resp.body)
                             if (body == null) {
-                                PluginLog.w(TAG, "GET $url aborted: response body exceeded $MAX_RESPONSE_BYTES bytes")
+                                PluginLog.w(TAG, "GET ${SessionLog.redact(url)} aborted: response body exceeded $MAX_RESPONSE_BYTES bytes")
                                 0 to ""
                             } else {
                                 resp.code to body
@@ -240,7 +241,9 @@ class JsHostImpl(
             client.newCall(request)
         }
         call.execute().use { response ->
-            PluginLog.d(TAG, "${request.method} ${request.url} -> ${response.code} (${response.body?.contentLength() ?: -1} bytes)")
+            // Redacted: plugin probes routinely target credential-bearing Xtream URLs
+            // (?username=...&password=...), and logcat is readable by other apps.
+            PluginLog.d(TAG, "${request.method} ${SessionLog.redact(request.url.toString())} -> ${response.code} (${response.body?.contentLength() ?: -1} bytes)")
             val body = readBoundedBody(response.body)
             if (body == null) {
                 return failedResponse(
@@ -263,7 +266,7 @@ class JsHostImpl(
     private fun timeoutOf(raw: Any?): Long? = (raw as? Number)?.toLong()?.takeIf { it > 0 }
 
     private fun failedResponse(context: QuickJSContext, method: String, url: String?, error: Throwable): JSObject {
-        PluginLog.w(TAG, "$method $url failed: ${error.message}")
+        PluginLog.w(TAG, "$method ${url?.let(SessionLog::redact).orEmpty()} failed: ${error.javaClass.simpleName}")
         val obj = context.createNewJSObject()
         obj.setProperty("status", 0)
         obj.setProperty("body", "")
