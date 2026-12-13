@@ -109,6 +109,9 @@ class CategoryAdapter(
         private val childIndentPx = (12 * density).toInt()
         private val chevronDown = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_down)
         private val chevronRight = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_right)
+        // Same bounds as the real chevrons: leaf rows carry this spacer so every label
+        // starts in one column instead of jumping right only on parent rows.
+        private val chevronSpacer = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_spacer)
         private var current: CategoryFilter? = null
 
         init {
@@ -177,7 +180,7 @@ class CategoryAdapter(
             val drawable = when {
                 category.isParent && category.expanded -> chevronDown
                 category.isParent && !category.expanded -> chevronRight
-                else -> null
+                else -> chevronSpacer
             }
             label.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
             label.compoundDrawablePadding = (6 * density).toInt()
@@ -286,12 +289,16 @@ class CategoryAdapter(
          *  before requestFocus), and the end of every bind (so recycled rows land in
          *  the live-focus state). */
         private fun updateStarVisibility() {
+            // INVISIBLE, not GONE: the star's slot is part of the label column, and
+            // collapsing it shifted the focused row's text left of every other row.
+            // An invisible star still cannot take focus, and the LEFT handler below
+            // surfaces it (sets VISIBLE) before asking for focus.
             if (current?.id == null || current?.id in NON_PINNABLE_CATEGORY_IDS) {
-                star.visibility = View.GONE
+                star.visibility = View.INVISIBLE
                 return
             }
             val show = itemView.hasFocus() || star.hasFocus()
-            star.visibility = if (show) View.VISIBLE else View.GONE
+            star.visibility = if (show) View.VISIBLE else View.INVISIBLE
         }
     }
 

@@ -2873,6 +2873,7 @@ internal fun MainActivity.checkForPreviewBlackFrame() {
         // recovers is still noticed.
         previewChannelId = null
         previewVersionPlayed = false
+        showPreviewNoSignal()
         mainHandler.postDelayed(previewBlackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
         return
     }

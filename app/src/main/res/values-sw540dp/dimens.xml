@@ -10,7 +10,8 @@
     <!-- 4 guide rows tall - 160dp (the 40dp min-height x4 math) rendered as 5 rows on
          device, so actual rendered row height runs closer to 32dp than the 40dp floor;
          scaled down to match. -->
-    <dimen name="live_preview_height">136dp</dimen>
+    <!-- True 16:9 for the 260dp pane (146dp); 136dp was 1.91:1 and cropped feeds. -->
+    <dimen name="live_preview_height">146dp</dimen>
     <!-- Large-screen scale: everything with a smallest-width of 540dp or more - TVs, TV
          boxes, and tablets. The whole app was laid out at phone reading distance (8-13sp
          labels), which is legible in the hand and not from a sofa, so every scale steps up
@@ -168,7 +169,9 @@
          they were given came straight off the guide grid and the poster columns next to
          them. Long names wrap to a second line rather than taking more width - see
          item_category.xml. -->
-    <dimen name="category_sidebar_width">180dp</dimen>
+    <!-- 180dp + the star slot (26dp) every row now reserves, so labels keep the text
+         width they had when the star/chevron collapsed away on unfocused rows. -->
+    <dimen name="category_sidebar_width">206dp</dimen>
 
     <!-- Toolbar / tab bar / poster grid, all +~30% over the phone scale. Tab padding drops
          from 36dp to 22dp to keep the five-tab row inside the panel at the larger type.

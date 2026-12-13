@@ -134,4 +134,7 @@
     <string name="player_epg_next">Next</string>
     <string name="live_preview_next">Next: %1$s</string>
     <string name="live_preview_no_info">No programme information</string>
+    <string name="live_preview_no_signal">No signal</string>
+    <string name="live_preview_off_air">Off air now</string>
+    <string name="live_preview_open">Open %1$s</string>
 </resources>

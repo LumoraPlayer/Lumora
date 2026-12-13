@@ -25,6 +25,7 @@ import com.lumora.cache.FavoritesStore
 import com.lumora.cache.PlaybackPositionStore
 import com.lumora.cache.WatchlistStore
 import com.lumora.model.Channel
+import com.lumora.model.CategoryFilter
 import com.lumora.model.MediaType
 import com.lumora.data.IptvProviderStore
 import com.lumora.anime.AnimeCatalogClient
@@ -369,6 +370,42 @@ internal fun MainActivity.persistLiveSelectionPref() {
     prefs.edit().putString(PREF_LIVE_LAST_ROW, selectedRowId.orEmpty()).apply()
 }
 
+/** Whether a sidebar row's guide includes [channel]: dynamic rows carry explicit channel
+ *  ids (brand/country/bucket), plain rows carry the provider category keys they select
+ *  on, and the All row (null id) includes everything. Favourites/Recent rows carry
+ *  neither, so they answer from their own stores. */
+private fun MainActivity.rowContainsChannel(row: CategoryFilter, channel: Channel): Boolean = when {
+    row.id == null -> true
+    row.id == FAVOURITES_CATEGORY_ID ->
+        channel.id in com.lumora.cache.FavoritesStore.getFavoriteChannelIds(this)
+    row.id == RECENT_CATEGORY_ID ->
+        recentLiveChannels().any { it.id == channel.id }
+    row.channelIds.isNotEmpty() -> channel.id in row.channelIds
+    row.matchIds.isNotEmpty() -> channel.filterKey() in row.matchIds
+    else -> false
+}
+
+/** The top-level sidebar row a channel was opened from, for landing a fresh Live open on
+ *  the category that actually contains the preview channel instead of the last-browsed
+ *  one. Preference: the channel's own provider row (leaf beats its group parent on key
+ *  count), then a dynamic leaf row carrying it (brand/country), then a promoted bucket
+ *  row filing its category, then a bucket parent. Null when no row contains it (hidden
+ *  category, adult-gated): the caller keeps whatever category it restored. */
+private fun MainActivity.homeCategoryRowFor(rows: List<CategoryFilter>, channel: Channel): CategoryFilter? {
+    if (channel.id.isBlank()) return null
+    val key = channel.filterKey()
+    fun tier(row: CategoryFilter): Int = when {
+        !row.isDynamic && key != null && key in row.matchIds -> 1
+        row.isDynamic && !row.isParent && channel.id in row.channelIds -> 2
+        row.isDynamic && key != null && key in row.matchIds -> 3
+        row.isDynamic && row.isParent &&
+            (channel.id in row.channelIds || (key != null && key in row.matchIds)) -> 4
+        else -> 5
+    }
+    return rows.filter { tier(it) < 5 }
+        .minWithOrNull(compareBy({ tier(it) }, { it.matchIds.size + it.channelIds.size }))
+}
+
 internal fun MainActivity.selectTab(index: Int) {
     // Capture the current Films/Series selection before anything is cleared. On a same-tab
     // press this also keeps the category the user is on instead of snapping back to shelves.
@@ -378,7 +415,8 @@ internal fun MainActivity.selectTab(index: Int) {
     // tab), not the user walking to Live TV - the guide's scroll and focus are theirs then,
     // and the unconditional scroll-to-top in applyCategoryFilter is what put them back at
     // the top "as new things load in".
-    val alreadyOnLiveTab = index == 0 && activeTab == 0 && !showingHome
+    val alreadyOnLiveTab = index == 0 && activeTab == 0 && !showingHome && liveTabEnteredOnce
+    if (index == 0) liveTabEnteredOnce = true
     activeSettingsOverlay?.dismiss()
     activeSearchOverlay?.dismiss()
     activeTab = index
@@ -609,6 +647,25 @@ internal fun MainActivity.selectTab(index: Int) {
                     selectedCategoryIds = if (target.channelIds.isNotEmpty()) null else target.matchIds
                 }
             }
+            // The preview tunes to the last focused/played channel on open (captured above,
+            // loaded at the top of this call) - but the row restored just now is merely the
+            // last-browsed category, which often no longer contains that channel. Opening
+            // then showed one category playing another's channel with no row to land on.
+            // When the restored row does not contain the preview channel, land on the row
+            // it was actually opened from instead, and persist that as the last row.
+            val openChannel = liveOpenPreviewChannel
+            if (openChannel != null) {
+                val currentRow = categories.firstOrNull { it.id == selectedRowId }
+                if (currentRow != null && !rowContainsChannel(currentRow, openChannel)) {
+                    homeCategoryRowFor(categories, openChannel)?.let { home ->
+                        selectedRowId = home.id
+                        selectedCategoryLabel = home.name
+                        selectedBrandChannelIds = home.channelIds.ifEmpty { null }
+                        selectedCategoryIds = if (home.channelIds.isNotEmpty()) null else home.matchIds
+                        persistLiveSelectionPref()
+                    }
+                }
+            }
         }
         submitCategories(categories)
         applyCategoryFilter(
@@ -714,8 +771,12 @@ internal fun MainActivity.buildGuideHeader() {
             // Built in code, so it needs the dimen read explicitly to pick up the
             // large-screen tier that the XML-inflated guide rows below it get for free.
             setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.guide_program_text))
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxLines = 1
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding((6 * density).toInt(), 0, 0, 0)
+            // 8dp matches the programme blocks' own text inset (LiveGuideAdapter.makeBlock),
+            // so a ruler label sits over the text it labels instead of 2dp left of it.
+            setPadding((8 * density).toInt(), 0, 0, 0)
         }
         labels.add(label)
         binding.guideHeaderRow.addView(label)
@@ -728,6 +789,9 @@ internal fun MainActivity.buildGuideHeader() {
         val index = firstIndex + i
         val label = labels[i]
         if (index == 0) {
+            // Cells are reused across rebuilds: always restate the size for this cell's
+            // role (a cell that was the small midnight label must not stay small here).
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.guide_program_text))
             label.text = if (nowFits) getString(R.string.list_now) else ""
             label.setTextColor(getColor(R.color.text_primary))
             label.setCompoundDrawablesRelativeWithIntrinsicBounds(
@@ -744,6 +808,15 @@ internal fun MainActivity.buildGuideHeader() {
                 cell.get(java.util.Calendar.MINUTE) == 0
             label.text = if (crossesMidnight) dayTimeFmt.format(java.util.Date(cellMs))
             else timeFmt.format(java.util.Date(cellMs))
+            // "Mon 00:00" is the one label longer than its 30-minute cell at programme
+            // text size (it clipped to a bare "Mon" on the TV tier); the meta size is
+            // the step that fits the cell without dropping the day.
+            label.setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(
+                    if (crossesMidnight) R.dimen.guide_program_info_meta_text else R.dimen.guide_program_text
+                )
+            )
             label.setTextColor(getColor(R.color.text_tertiary))
             label.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
         }

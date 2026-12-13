@@ -1331,9 +1331,11 @@ internal fun MainActivity.buildCategoryRows(
                 val channelIds = members.flatMap { (row, _) -> memberChannelIds(row) }.toSet()
                 // A bucket holding one category is that category with a different name on it:
                 // the wrapper costs a level to open and leaves the category itself listed
-                // again further down. Promote the member into the bucket's slot instead.
+                // again further down (Live showed "Kids (34)" nested under "Kids (34)").
+                // Promote the member into the bucket's slot instead. Brand-only buckets
+                // stay wrapped: a brand row's channelIds union is the bucket's content.
                 val single = members.singleOrNull()
-                    ?.takeIf { tab != 0 && !it.first.pinned && !it.first.isDynamic }
+                    ?.takeIf { !it.first.pinned && !it.first.isDynamic }
                 if (single != null) {
                     val (row, rawMembers) = single
                     row.id?.let { promotedToBucket.add(it) }
@@ -1352,7 +1354,11 @@ internal fun MainActivity.buildCategoryRows(
                 val parent = CategoryFilter(
                     id = bucketId,
                     name = label,
-                    count = members.sumOf { it.first.count },
+                    // Distinct channels, not summed member counts: a brand row's
+                    // channels are usually also inside a provider-category member,
+                    // and summing counted them twice (Sports read 203 for fewer
+                    // distinct channels than that).
+                    count = channelIds.size,
                     pinned = pinned.contains(bucketId),
                     // The union of the members' provider category keys: DB-backed VOD reads
                     // resolve a bucket by this instead of by the (six-figure) id set.
@@ -1485,15 +1491,26 @@ internal fun MainActivity.buildCategoryRows(
         // taking a dozen lines of rail for a handful of titles each. Pinned categories are
         // exempt (a pin asks for a row of its own) and so are adult ones, which stay below
         // everything where the hide/parental machinery expects to find them.
-        val (thinUnits, mainUnits) = if (tab != 0 && categorize) {
+        // Live TV folds the same way below its own threshold: provider leftovers with
+        // 1-3 channels (dead PPV slots, one-off event groups) otherwise pad the rail
+        // past a hundred rows. Dynamic (brand) rows are exempt on every tab: they
+        // resolve by channelIds, which the Other union only carries when every member
+        // has them - folding one in beside plain leaves would drop its channels.
+        // Classic layout shows every raw category individually by definition, so the
+        // fold stays off there even though categorize is still true.
+        val (thinUnits, mainUnits) = if (categorize && !useClassicLayout) {
+            val threshold = if (tab == 0) LIVE_THIN_CATEGORY_THRESHOLD else SMALL_VOD_CATEGORY_THRESHOLD
             remainderUnits.partition {
-                !it.first.pinned && !isAdultCategory(it.first.name) &&
-                    it.first.count in 1 until SMALL_VOD_CATEGORY_THRESHOLD
+                !it.first.pinned && !it.first.isDynamic && !isAdultCategory(it.first.name) &&
+                    it.first.count in 1 until threshold
             }
         } else {
             emptyList<Pair<CategoryFilter, List<CategoryFilter>>>() to remainderUnits
         }
         // Two rows folded into one collapsed row saves nothing, so the fold needs a third.
+        // (The fold itself is gated below; Live TV joins it with its own much lower
+        // threshold - a 3-channel provider leftover is one expand away in "Other"
+        // instead of one line of rail among 100+ raw categories.)
         val otherRows = if (thinUnits.size < 3 || OTHER_CATEGORY_ID in hiddenIds) {
             emptyList()
         } else {
@@ -1994,7 +2011,11 @@ internal suspend fun MainActivity.applyCategoryFilter(
             if (generation != categoryFilterGeneration) return
             if (filtered.isEmpty()) {
                 // Blank guide panes read as a failed render. Say why the pane is empty and
-                // give the one action that can leave it.
+                // give the one action that can leave it. The preview band belongs to the
+                // previous category, so release it (and the time ruler) rather than leave
+                // another category's channel playing over an empty guide.
+                releaseLivePreview()
+                binding.guideHeaderBar.visibility = View.GONE
                 if (wholesale) liveAdapter.replaceAll(emptyList()) else liveAdapter.submitList(emptyList())
                 if (!refreshLiveInPlace) binding.liveContent.scrollToPosition(0)
                 updateGuideRowWrap()
@@ -2023,6 +2044,10 @@ internal suspend fun MainActivity.applyCategoryFilter(
                 return
             }
             hideContentEmptyState(restoreFocusTo = binding.liveContent)
+            // Counterpart to the empty branch above: bring the ruler and preview band
+            // back (showLivePreviewPane re-shows the header a releaseLivePreview hid).
+            binding.guideHeaderBar.visibility = View.VISIBLE
+            showLivePreviewPane()
             // Where a fresh Live open lands: the open-preview channel when this run
             // carries one and it survives the filter, else the list head.
             val openTargetIndex = if (focusFirstLiveChannel && !refreshLiveInPlace) {
@@ -2807,9 +2832,16 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *  20: Germany/Italy/Portugal/Greece country rows join the set.
  *  21: Ireland row joins - Irish Saorview order ahead of the shared UK lineup.
  *  22: lineup subsequence matches must have only generic tokens outside the matched
- *     window (ITV BE no longer files under ITV). */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 22
+ *     window (ITV BE no longer files under ITV).
+ *  23: Live gains Kids/Documentary buckets, bucket counts are distinct channels, and
+ *     Live's sub-threshold provider tail folds into "Other" like Films/Series. */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 23
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */
 private const val SMALL_VOD_CATEGORY_THRESHOLD = 20
+
+/** Live TV rail: provider categories with fewer channels than this fold into "Other".
+ *  Deliberately far below the VOD threshold - a 15-channel live category (a broadcaster
+ *  family) is a real destination; a 1-3 channel leftover is rail noise. */
+private const val LIVE_THIN_CATEGORY_THRESHOLD = 4

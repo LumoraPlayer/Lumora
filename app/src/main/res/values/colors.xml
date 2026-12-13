@@ -30,6 +30,9 @@
 
     <!-- Semantic accents -->
     <color name="live_red">#FFEF4444</color>
+    <!-- LIVE badge fill: white bold text on live_red is only ~3.7:1; this step clears
+         ~4.8:1 at badge sizes while still reading as the same red. -->
+    <color name="live_red_dark">#FFDC2626</color>
     <color name="success_green">#FF22C55E</color>
     <color name="warning_amber">#FFF59E0B</color>
     <color name="info_cyan">#FF06B6D4</color>
@@ -55,12 +58,12 @@
     <color name="accent_gradient_end">#FF3B82F6</color>
 
     <!-- Channel initial fallback colors -->
-    <color name="channel_1">#FF6366F1</color>
-    <color name="channel_2">#FFEF4444</color>
-    <color name="channel_3">#FF22C55E</color>
-    <color name="channel_4">#FFF59E0B</color>
-    <color name="channel_5">#FFA855F7</color>
-    <color name="channel_6">#FF06B6D4</color>
+    <color name="channel_1">#FF4F46E5</color>
+    <color name="channel_2">#FFDC2626</color>
+    <color name="channel_3">#FF15803D</color>
+    <color name="channel_4">#FFB45309</color>
+    <color name="channel_5">#FF7E22CE</color>
+    <color name="channel_6">#FF0E7490</color>
 
     <!-- Hard outline behind poster titles so light text stays legible on bright artwork -->
     <color name="poster_title_outline">#D9000000</color>

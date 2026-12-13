@@ -1280,7 +1280,6 @@
                             android:nextFocusUp="@id/tabLive"
                             android:orientation="horizontal"
                             android:padding="12dp"
-                            android:stateListAnimator="@animator/focus_scale"
                             android:visibility="gone">
 
                             <LinearLayout
@@ -1341,7 +1340,7 @@
                                     android:ellipsize="end"
                                     android:maxLines="2"
                                     android:textColor="@color/text_secondary"
-                                    android:textSize="@dimen/text_caption"
+                                    android:textSize="@dimen/text_body_s"
                                     android:visibility="gone" />
                             </LinearLayout>
 
@@ -1357,7 +1356,8 @@
                                     android:background="@drawable/bg_live_preview_card"
                                     android:clipChildren="true"
                                     android:clipToOutline="true"
-                                    android:elevation="6dp">
+                                    android:elevation="6dp"
+                                    android:importantForAccessibility="no">
 
                                 <TextureView
                                     android:id="@+id/previewSurface"
@@ -1374,6 +1374,7 @@
                                     android:visibility="gone" />
 
                                 <TextView
+                                    android:id="@+id/previewLivePill"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_gravity="top|start"
@@ -1387,6 +1388,25 @@
                                     android:textColor="@android:color/white"
                                     android:textSize="@dimen/text_tiny"
                                     android:textStyle="bold" />
+
+                                <!-- Dead/blank feed verdict: shown only when the preview
+                                     player errors out or the black-frame watch runs out of
+                                     versions, so a black pane reads as "no signal" instead
+                                     of loading forever. Hidden again on the next tune. -->
+                                <TextView
+                                    android:id="@+id/previewStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:background="@drawable/bg_live_menu_panel"
+                                    android:elevation="4dp"
+                                    android:fontFamily="@font/inter_semibold"
+                                    android:paddingHorizontal="16dp"
+                                    android:paddingVertical="8dp"
+                                    android:text="@string/live_preview_no_signal"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="@dimen/text_subhead"
+                                    android:visibility="gone" />
                                 </FrameLayout>
                             </FrameLayout>
                         </LinearLayout>
@@ -1394,6 +1414,7 @@
                         <!-- Guide time ruler: spacer matches the channel-info column width so
                              time labels line up with the program blocks, not the channel names. -->
                         <LinearLayout
+                            android:id="@+id/guideHeaderBar"
                             android:layout_width="match_parent"
                             android:layout_height="22dp"
                             android:orientation="horizontal">

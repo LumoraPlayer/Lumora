@@ -404,6 +404,11 @@ internal val LIVE_DYNAMIC_BUCKETS = listOf(
     "News" to listOf("news"),
     "Music" to listOf("music"),
     "Cinema" to listOf("cinema", "movie", "film"),
+    // Kids and Documentary are bounded genres providers name constantly ("Kids",
+    // "Children", "Documentary", "Docu...") that previously only existed as raw
+    // rows scattered through the provider tail. Empty buckets omit themselves.
+    "Kids" to listOf("kid", "children", "cartoon"),
+    "Documentary" to listOf("documentar", "docu"),
     ADULT_BUCKET_LABEL to emptyList()
 )
 
@@ -597,6 +602,10 @@ class MainActivity : AppCompatActivity() {
     // channel list doesn't touch the main PlayerManager used for fullscreen playback.
     internal var previewPlayerManager: PlayerManager? = null
     internal var previewChannelId: String? = null
+    /** True once Live TV has been entered in this process. The first entry (cold start)
+     *  must not count as an in-place re-entry even though activeTab starts at 0, or the
+     *  open lands unfocused with the preview playing a channel from another category. */
+    internal var liveTabEnteredOnce = false
     // The channel the user last committed to the preview pane (first OK press, or any
     // auto-load). A second OK on the same channel opens it fullscreen.
     internal var previewTargetChannel: Channel? = null

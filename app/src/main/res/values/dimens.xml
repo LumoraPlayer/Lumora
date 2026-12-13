@@ -4,7 +4,9 @@
     <!-- TV/landscape defaults - plenty of width to spare for a persistent sidebar + overlay preview. -->
     <dimen name="category_sidebar_width">190dp</dimen>
     <dimen name="live_preview_width">240dp</dimen>
-    <dimen name="live_preview_height">126dp</dimen>
+    <!-- True 16:9 for a 240dp-wide pane (135dp); the old 126dp was 1.90:1, so 16:9
+         feeds were cropped top/bottom by the TextureView's fill. -->
+    <dimen name="live_preview_height">135dp</dimen>
     <!-- Widened from 170dp for ~8 more characters of channel name. The name renders at
          guide_channel_name_text (9sp here) in Inter Medium, whose average advance is roughly
          0.6em for the upper-case/digit-heavy names providers actually ship - so 8 characters

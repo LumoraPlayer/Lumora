@@ -354,11 +354,15 @@ internal fun epgKeyPrefixEnd(prefix: String): String = prefix + "\uFFFF"
  */
 private fun mergeGuideRows(rows: List<com.lumora.data.local.entity.EpgProgramEntity>): List<XtreamClient.EpgProgram> {
     val byStart = LinkedHashMap<Long, com.lumora.data.local.entity.EpgProgramEntity>(rows.size)
+    var placeholdersSkipped = 0
     for (row in rows) {
         // Placeholder titles from the source (see PLACEHOLDER_EPG_TITLE) are not
         // programmes - skip them here so cached/XMLTV-sourced copies of the same
         // filler never reach the guide either.
-        if (com.lumora.parser.PLACEHOLDER_EPG_TITLE.matches(row.title.trim())) continue
+        if (com.lumora.parser.PLACEHOLDER_EPG_TITLE.matches(row.title.trim())) {
+            placeholdersSkipped++
+            continue
+        }
         val existing = byStart[row.startTimestamp]
         if (existing == null ||
             row.priority < existing.priority ||
@@ -368,8 +372,22 @@ private fun mergeGuideRows(rows: List<com.lumora.data.local.entity.EpgProgramEnt
             byStart[row.startTimestamp] = row
         }
     }
+    android.util.Log.i(
+        "LumoraPerf",
+        "mergeGuideRows: rows=${rows.size} kept=${byStart.size} skipped=$placeholdersSkipped",
+    )
     return byStart.values.map {
-        XtreamClient.EpgProgram(it.title, it.startTimestamp, it.stopTimestamp, it.description)
+        // Decode at read time as well as at parse time: rows stored before the
+        // XMLTV decode existed (or by a source that encodes only some fields) still
+        // display decoded instead of showing base64 in the guide until resync.
+        XtreamClient.EpgProgram(
+            title = com.lumora.data.parser.XmltvParser.decodeStrongText(it.title),
+            startTimestamp = it.startTimestamp,
+            stopTimestamp = it.stopTimestamp,
+            description = it.description?.let { desc ->
+                com.lumora.data.parser.XmltvParser.decodeStrongText(desc)
+            },
+        )
     }
 }
 
@@ -551,17 +569,90 @@ internal fun MainActivity.ensurePreviewPlayer(): PlayerManager {
     manager.addListener(object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             binding.previewBuffering.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-            if (state == Player.STATE_READY) {
-                previewVersionPlayed = true
-                previewVersionGroup.getOrNull(previewVersionIndex)?.let { noteVersionHealthy(it) }
+            when (state) {
+                Player.STATE_BUFFERING -> {
+                    hidePreviewNoSignal()
+                    binding.previewLivePill.visibility = View.GONE
+                }
+                Player.STATE_READY -> {
+                    hidePreviewNoSignal()
+                    binding.previewLivePill.visibility = View.VISIBLE
+                    previewVersionPlayed = true
+                    previewVersionGroup.getOrNull(previewVersionIndex)?.let { noteVersionHealthy(it) }
+                }
             }
         }
         override fun onPlayerError(error: PlaybackException) {
             binding.previewBuffering.visibility = View.GONE
+            // A hard error used to leave a black pane labelled LIVE forever (only the
+            // black-frame watch retried versions, and it never samples an errored
+            // player). Fail over like it does; when no version is left, say so.
+            if (!advancePreviewToNextVersion()) showPreviewNoSignal()
         }
     })
     previewPlayerManager = manager
     return manager
+}
+
+/** The preview pane's dead-feed verdict, centred in the video area: without it an
+ *  exhausted or errored tune is a black rectangle still wearing its LIVE pill, which
+ *  reads as infinite buffering. Hidden on the next tune (loadPreview) and on READY. */
+internal fun MainActivity.showPreviewNoSignal() {
+    binding.previewStatus.visibility = View.VISIBLE
+    binding.previewLivePill.visibility = View.GONE
+    binding.previewBuffering.visibility = View.GONE
+}
+
+internal fun MainActivity.hidePreviewNoSignal() {
+    binding.previewStatus.visibility = View.GONE
+}
+
+/** Moves the preview to the next untried, not-known-dead version of the current tune,
+ *  mirroring the black-frame fail-over in checkForPreviewBlackFrame. Returns false when
+ *  no version is left (the caller then shows the no-signal status). */
+internal fun MainActivity.advancePreviewToNextVersion(): Boolean {
+    if (previewPlayerManager == null) return false
+    previewVersionGroup.getOrNull(previewVersionIndex)?.let { noteVersionFailure(it) }
+    previewTriedVersionIndices.add(previewVersionIndex)
+    val nextIndex = previewVersionGroup.indices.firstOrNull {
+        it != previewVersionIndex &&
+            !isStreamDead(previewVersionGroup[it]) &&
+            it !in previewTriedVersionIndices
+    }
+    if (nextIndex == null) {
+        previewChannelId = null
+        previewVersionPlayed = false
+        return false
+    }
+    previewVersionIndex = nextIndex
+    previewStreamStartMs = System.currentTimeMillis()
+    previewVersionPlayed = false
+    lastPreviewBlackFrameLuma = null
+    hidePreviewNoSignal()
+    binding.previewLivePill.visibility = View.GONE
+    val next = previewVersionGroup[nextIndex]
+    ensurePreviewPlayer().playUrl(
+        next.url,
+        next.streamUserAgent,
+        headers = next.streamHeaders,
+        drm = com.lumora.player.ClearKeyDrm.fromChannel(next),
+        manifestHeaders = next.manifestHeaders,
+        mimeType = com.lumora.player.ClearKeyDrm.mimeTypeForManifestHint(next.manifestType)
+    )
+    return true
+}
+
+/** DOWN/RIGHT from the preview band lands on the first visible guide row's channel
+ *  column. Left to framework focus search, DOWN found a programme block deep in the
+ *  scrolled timeline (focus vanished off-screen) and RIGHT leapt several blocks ahead. */
+internal fun MainActivity.focusFirstVisibleGuideChannel() {
+    val lm = binding.liveContent.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+    val pos = lm?.findFirstVisibleItemPosition() ?: androidx.recyclerview.widget.RecyclerView.NO_POSITION
+    if (pos != androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
+        val holder = binding.liveContent.findViewHolderForAdapterPosition(pos) as? LiveGuideAdapter.RowViewHolder
+        if (holder?.requestChannelFocus() == true) return
+    }
+    focusLiveChannelRow(if (pos >= 0) pos else 0)
 }
 
 internal fun MainActivity.showLivePreviewPane() {
@@ -588,7 +679,20 @@ internal fun MainActivity.showLivePreviewPane() {
     // now/next text opens the previewed channel, or adds it in Multiview add mode. UP from
     // the first guide row lands here before the tab bar, so the band is reachable by remote.
     binding.livePreviewHeader.setOnClickListener { playPreviewedChannel() }
-    binding.livePreviewPane.setOnClickListener { playPreviewedChannel() }
+    // The pane itself is deliberately not clickable/focusable: the header is the one
+    // stop (and the one TalkBack label), touches on the video land on it through the
+    // parent. DOWN/RIGHT go to the first visible channel - see focusFirstVisibleGuideChannel.
+    binding.livePreviewHeader.setOnKeyListener { _, keyCode, event ->
+        if (event.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+        when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                focusFirstVisibleGuideChannel()
+                true
+            }
+            else -> false
+        }
+    }
     liveAdapter.topRowFocusUpTargetId = R.id.livePreviewHeader
     ensurePreviewPlayer().setTextureView(binding.previewSurface)
     binding.liveContent.post { updateGuideRowWrap() }
@@ -606,6 +710,9 @@ internal fun MainActivity.releaseLivePreview() {
     previewLoadRunnable = null
     previewChannelId = null
     previewTargetChannel = null
+    liveAdapter.setSelectedChannelId(null)
+    hidePreviewNoSignal()
+    binding.previewLivePill.visibility = View.GONE
     mainHandler.removeCallbacks(previewBlackFrameCheckRunnable)
     (binding.livePreviewGutter.parent as? View)?.visibility = View.GONE
     binding.livePreviewGutter.visibility = View.GONE
@@ -970,6 +1077,7 @@ internal fun MainActivity.requestPreviewLoad(channel: Channel) {
     if (!isLivePreviewEnabled()) return
     lastFocusedLiveChannel = channel
     previewTargetChannel = channel
+    liveAdapter.setSelectedChannelId(channel.id)
     if (activeTab != 0 || isPlayerVisible) return
     if (channel.id.isNotBlank() && channel.id == previewChannelId) return
     // Fill the header now, not when the debounced load fires: on a cold Live open the
@@ -978,6 +1086,7 @@ internal fun MainActivity.requestPreviewLoad(channel: Channel) {
     // cached programme info land synchronously; the debounced load then starts the
     // stream and refreshes the same fields.
     binding.previewChannelName.text = channel.name
+    binding.livePreviewHeader.contentDescription = getString(R.string.live_preview_open, channel.name)
     updatePreviewProgramInfo(channel)
     previewLoadRunnable?.let { mainHandler.removeCallbacks(it) }
     val runnable = Runnable { loadPreview(channel) }
@@ -994,6 +1103,8 @@ internal fun MainActivity.loadPreview(channel: Channel) {
     binding.previewChannelName.text = channel.name
     updatePreviewProgramInfo(channel)
     binding.previewBuffering.visibility = View.VISIBLE
+    hidePreviewNoSignal()
+    binding.previewLivePill.visibility = View.GONE
     previewVersionGroup = liveVersionGroupFor(channel)
     previewVersionIndex = previewVersionGroup.indexOfFirst { !isStreamDead(it) }.takeIf { it >= 0 } ?: 0
     previewStreamStartMs = System.currentTimeMillis()
@@ -1031,8 +1142,15 @@ internal fun MainActivity.updatePreviewProgramInfo(channel: Channel) {
     if (current == null) {
         val guidePending = channel.id.isNotBlank() &&
             programs == null && EpgListCache.isInFlight(channel.id)
+        // Nothing airs right now but something follows: say the channel is between
+        // programmes (the Next line below names what's coming) instead of claiming
+        // there is no information at all.
         binding.previewProgramNow.text = getString(
-            if (guidePending) R.string.loading else R.string.live_preview_no_info
+            when {
+                guidePending -> R.string.loading
+                next != null -> R.string.live_preview_off_air
+                else -> R.string.live_preview_no_info
+            }
         )
         binding.previewProgramNow.visibility = View.VISIBLE
         binding.previewProgramProgress.visibility = View.GONE

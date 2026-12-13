@@ -48,6 +48,10 @@ private const val LOAD_DEBOUNCE_MS = 200L
 private const val EPG_POLL_DELAY_MS = 200L
 private const val EPG_WAIT_MAX_POLLS = 50
 
+/** Leading provider tag in channel names ("UK: ", "US: "), stripped for the avatar
+     *  initial only - the display name always keeps the provider's own text. */
+private val CHANNEL_PREFIX_REGEX = Regex("^[A-Za-z]{2,4}:\\s*")
+
 private data class RenderBlock(
     val title: String,
     val widthPx: Int,
@@ -117,6 +121,28 @@ class LiveGuideAdapter(
      *  rows freely, and the open listing has to survive all three. */
     private var infoChannelId: String? = null
     private var infoProgramStart: Long = 0L
+
+    /** The channel loaded in the preview pane. Its row carries the selected treatment
+     *  (bg_channel_row) so "what am I watching" survives focus moving into the timeline;
+     *  set from MainActivity.requestPreviewLoad / releaseLivePreview. */
+    private var selectedChannelId: String? = null
+
+    fun setSelectedChannelId(id: String?) {
+        if (selectedChannelId == id) return
+        val oldId = selectedChannelId
+        selectedChannelId = id
+        // Same guarded notify pattern as CategoryAdapter.setSelected: only positions that
+        // exist right now, and never while the list is mid-layout.
+        val list = recyclerView
+        if (list != null && list.isComputingLayout) {
+            list.post { setSelectedChannelId(id) }
+            return
+        }
+        val oldIdx = oldId?.let { old -> currentList.indexOfFirst { it.id == old } } ?: -1
+        val newIdx = id?.let { new -> currentList.indexOfFirst { it.id == new } } ?: -1
+        if (oldIdx in currentList.indices) notifyItemChanged(oldIdx)
+        if (newIdx in currentList.indices && newIdx != oldIdx) notifyItemChanged(newIdx)
+    }
 
     /** Clock formats for the inline details panel. SimpleDateFormat is not thread-safe; both
      *  are only ever touched on the main thread, where the adapter lives. */
@@ -432,6 +458,7 @@ class LiveGuideAdapter(
             channelInfo.translationX = 0f
             channelInfo.translationY = 0f
             channelInfo.translationZ = 0f
+            channelInfo.isSelected = selectedChannelId != null && channel.id == selectedChannelId
             val number = channel.tvgChno?.takeIf { it.isNotBlank() }
             numberText.text = number ?: ""
             // GONE, not blank: an empty TextView still measures its own width and pushes
@@ -454,7 +481,11 @@ class LiveGuideAdapter(
             )
             updateFavStarVisibility()
 
-            val initial = channel.name.firstOrNull()?.uppercase() ?: "?"
+            // "UK: BBC One" must avatar as "B", not "U": provider country prefixes are
+            // plumbing, not the channel's name. Only a short leading tag is stripped, so
+            // a real name that happens to contain a colon later on keeps its initial.
+            val initialSource = channel.name.replaceFirst(CHANNEL_PREFIX_REGEX, "")
+            val initial = initialSource.firstOrNull()?.uppercase() ?: "?"
             initialText.text = initial
             // Keyed on the name, not the adapter position: position-keyed colors made the
             // same channel's avatar change color every time a filter shifted the list.
@@ -603,6 +634,36 @@ class LiveGuideAdapter(
             }
         }
 
+        /** Spoken label for a programme block: title, time range, then the same status
+         *  wording the details panel shows. The filler block names its channel so a
+         *  TalkBack sweep still says whose row it is standing on. */
+        private fun blockDescription(
+            channel: Channel,
+            program: XtreamClient.EpgProgram?,
+            nowSeconds: Long,
+            reminderSet: Boolean = false
+        ): String {
+            val context = itemView.context
+            if (program == null) {
+                return "${channel.name}, ${context.getString(R.string.list_no_programme_info)}"
+            }
+            val range = "${infoClockFormat.format(Date(program.startTimestamp * 1000L))} – " +
+                infoClockFormat.format(Date(program.stopTimestamp * 1000L))
+            val status = when {
+                nowSeconds in program.startTimestamp until program.stopTimestamp ->
+                    context.getString(R.string.list_program_on_now)
+                program.startTimestamp > nowSeconds -> DateUtils.getRelativeTimeSpanString(
+                    program.startTimestamp * 1000L,
+                    nowSeconds * 1000L,
+                    DateUtils.MINUTE_IN_MILLIS
+                ).toString()
+                else -> context.getString(R.string.list_program_ended)
+            }
+            val parts = mutableListOf(program.title, range, status)
+            if (reminderSet) parts += context.getString(R.string.list_program_reminder_set)
+            return parts.joinToString(NOW_NEXT_SEPARATOR)
+        }
+
         private fun renderPrograms(channel: Channel, programs: List<XtreamClient.EpgProgram>?, pending: Boolean = false) {
             // One clock read for the whole row, not one per block: the filter below and every
             // block's own judgment have to agree on the same instant.
@@ -631,7 +692,12 @@ class LiveGuideAdapter(
                     // needing a separate absolute-position/overlay system.
                     val effectiveStart = if (isCurrent) nowSeconds else program.startTimestamp
                     val minutes = ((program.stopTimestamp - effectiveStart) / 60).coerceAtLeast(1)
-                    RenderBlock(program.title, (minutes * MINUTE_WIDTH_DP * density).toInt(), isCurrent, program)
+                    // A sub-minute programme is still a D-pad stop; at timeline scale it
+                    // would be ~3dp wide and invisible under its own padding. Floor the
+                    // block at a reachable width (the timeline gives up <1min of truth).
+                    val widthPx = (minutes * MINUTE_WIDTH_DP * density).toInt()
+                        .coerceAtLeast((16 * density).toInt())
+                    RenderBlock(program.title, widthPx, isCurrent, program)
                 }
             }
 
@@ -686,6 +752,9 @@ class LiveGuideAdapter(
                     state.backgroundRes = backgroundRes
                     block.setBackgroundResource(backgroundRes)
                 }
+                // TalkBack lands on each block (they are focusable stops) and would
+                // otherwise hear only a bare title with no time or status.
+                block.contentDescription = blockDescription(channel, program, nowSeconds, reminderSet)
                 val lp = block.layoutParams as LinearLayout.LayoutParams
                 // Only when the width actually changed. Assigning layoutParams always
                 // schedules a layout pass, and this runs for every block of every row -
@@ -734,6 +803,17 @@ class LiveGuideAdapter(
                         state.backgroundRes = R.drawable.bg_guide_block
                         block.setBackgroundResource(R.drawable.bg_guide_block)
                     }
+                    // The highlight moved on: this block's spoken status did too.
+                    current?.let { ch ->
+                        block.contentDescription = blockDescription(
+                            ch,
+                            state?.program,
+                            nowSeconds,
+                            state?.program?.let { p ->
+                                isReminderSet("${ch.id}:${p.startTimestamp}")
+                            } ?: false
+                        )
+                    }
                     block.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
                 }
             }
@@ -745,6 +825,7 @@ class LiveGuideAdapter(
                     // renderPrograms gives it.
                     val minutes = ((programs[currentIndex].stopTimestamp - nowSeconds) / 60).coerceAtLeast(1)
                     val widthPx = (minutes * MINUTE_WIDTH_DP * density).toInt()
+                        .coerceAtLeast((16 * density).toInt())
                     val lp = block.layoutParams as? LinearLayout.LayoutParams
                     if (lp != null && lp.width != widthPx) {
                         lp.width = widthPx
@@ -754,6 +835,16 @@ class LiveGuideAdapter(
                     if (state != null && state.backgroundRes != R.drawable.bg_guide_block_current) {
                         state.backgroundRes = R.drawable.bg_guide_block_current
                         block.setBackgroundResource(R.drawable.bg_guide_block_current)
+                    }
+                    current?.let { ch ->
+                        block.contentDescription = blockDescription(
+                            ch,
+                            state?.program,
+                            nowSeconds,
+                            state?.program?.let { p ->
+                                isReminderSet("${ch.id}:${p.startTimestamp}")
+                            } ?: false
+                        )
                     }
                     // The live dot follows the highlight, and only gets room when the
                     // remaining slot is wide enough to keep the title readable.
