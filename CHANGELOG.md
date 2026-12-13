@@ -4,7 +4,7 @@
 ## 8.3
 
 ### Live TV
-- **Country categories in lineup order: UK first, now joined by USA, France and Spain.** Live TV gains dynamic country rows built from published national lineups - Sky's EPG list for the UK (tvguide.co.uk/sky), Wikipedia's US pay-TV list, France's TNT numbering and Spain's TDT numbering. Every channel whose name matches an entry (panel spellings, quality/region variants and +1s included) is filed under its country, one row per canonical channel, presented in that lineup's own order rather than the provider's. Each row follows the Regions setting: it shows only when its country is an enabled locality (or no filter is set), and hides/pins like every other dynamic bucket.
+- **Country categories in lineup order: UK first, now joined by USA, France, Spain, Germany, Italy, Portugal, Greece and Ireland.** Live TV gains dynamic country rows built from published national lineups - Sky's EPG list for the UK (tvguide.co.uk/sky), Wikipedia's US pay-TV list, France's TNT numbering, Spain's TDT numbering, and audience/DTT orders for Germany, Italy, Portugal and Greece. Ireland's row leads with the Saorview channels in their own order, then the shared UK lineup behind them - Irish viewers get BBC, ITV, Channel 4, 5 and the Sky channels in the same row, as Irish EPGs carry them. Every channel whose name matches an entry (panel spellings, quality/region variants and +1s included) is filed under its country, one row per canonical channel, presented in that lineup's own order rather than the provider's. Each row follows the Regions setting: it shows only when its country is an enabled locality (or no filter is set), and hides/pins like every other dynamic bucket.
 
 ## 8.2
 

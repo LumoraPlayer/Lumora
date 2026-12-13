@@ -2796,8 +2796,11 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *  17: UK matcher aliases for glued ITV2/3/4 and BBC3 tokens; "central" no longer a
  *     region token (it ate half of Comedy Central).
  *  18: country buckets generalized - USA/France/Spain rows alongside UK, each gated
- *     on its Regions locality. */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 19
+ *     on its Regions locality.
+ *  19: (trace build) country-bucket perf lines.
+ *  20: Germany/Italy/Portugal/Greece country rows join the set.
+ *  21: Ireland row joins - Irish Saorview order ahead of the shared UK lineup. */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 21
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */

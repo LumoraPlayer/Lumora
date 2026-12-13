@@ -14,7 +14,7 @@ internal const val UK_BUCKET_ID = "dynbucket:UK"
 internal object UkSkyChannels {
 
     /** Display names in Sky EPG order, as listed at tvguide.co.uk/sky. */
-    private val DISPLAY_NAMES = listOf(
+    internal val DISPLAY_NAMES = listOf(
         "BBC One London HD",
         "BBC Two HD",
         "ITV1 London HD",
@@ -288,17 +288,21 @@ internal object UkSkyChannels {
         "BBC Red Button HD"
     )
 
+    internal val NOISE_TOKENS = setOf(
+        "uk", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "ultra", "hdr", "now", "freeview", "mcr",
+    )
+
+    internal val REGION_TOKENS = setOf(
+        "london", "england", "scotland", "wales", "ulster", "granada", "anglia",
+        "meridian", "yorkshire", "border", "grampian", "westcountry",
+        "tyne", "tees", "northern", "ireland", "islands", "north", "south", "east",
+        "west", "midlands", "lincolnshire", "cumbria",
+    )
+
     internal val lineup = ChannelLineup(
         displayNames = DISPLAY_NAMES,
-        noiseTokens = setOf(
-            "uk", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "ultra", "hdr", "now", "freeview", "mcr",
-        ),
-        regionTokens = setOf(
-            "london", "england", "scotland", "wales", "ulster", "granada", "anglia",
-            "meridian", "yorkshire", "border", "grampian", "westcountry",
-            "tyne", "tees", "northern", "ireland", "islands", "north", "south", "east",
-            "west", "midlands", "lincolnshire", "cumbria",
-        ),
+        noiseTokens = NOISE_TOKENS,
+        regionTokens = REGION_TOKENS,
     )
 
     fun indexOf(channelName: String): Int = lineup.indexOf(channelName)

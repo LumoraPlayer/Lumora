@@ -25,6 +25,13 @@ internal data class CountryBucket(
  * - Spain: TDT numbering for the head generalists (La 1, La 2, Antena 3, Cuatro,
  *   Telecinco, La Sexta, …), then the operator-table order from Wikipedia's
  *   "Televisión digital terrestre en España" for the remaining channels.
+ * - Germany: audience table order from Wikipedia's "Television in Germany" for the
+ *   head channels, then the DVB-T2 (freenet TV) enumeration from de.wikipedia.
+ * - Italy: audience table order from Wikipedia's "Television in Italy".
+ * - Portugal: the TDT national lineup in table order from pt.wikipedia.
+ * - Greece: audience table order from Wikipedia's "Television in Greece".
+ * - Ireland: Saorview order from Wikipedia's Saorview summary (ROI terrestrial, then
+ *   the Northern Ireland UK channels), followed by the shared UK Sky lineup.
  */
 internal object CountryLineups {
 
@@ -543,8 +550,172 @@ internal object CountryLineups {
         ),
     )
 
-    /** Sidebar order: UK first (the established row), then USA, France, Spain. */
-    val ALL: List<CountryBucket> = listOf(UK, USA, FRANCE, SPAIN)
+
+    val GERMANY = CountryBucket(
+        label = "Germany",
+        bucketId = "dynbucket:Germany",
+        localityCode = "DE",
+        lineup = ChannelLineup(
+            displayNames = listOf(
+                "ZDF",
+                "Das Erste",
+                "RTL",
+                "Sat.1",
+                "Vox",
+                "Kabel Eins",
+                "NDR Fernsehen",
+                "ProSieben",
+                "RTL Zwei",
+                "Super RTL",
+                "Nitro",
+                "n-tv",
+                "Sixx",
+                "ProSieben Maxx",
+                "Sat.1 Gold",
+                "Tele 5",
+                "DMAX",
+                "Eurosport 1",
+                "Sport1",
+                "Welt",
+                "Nickelodeon",
+                "Disney Channel",
+                "ZDFneo",
+                "ZDFinfo",
+                "KiKA",
+                "3sat",
+                "Phoenix",
+                "Arte",
+                "One",
+                "Tagesschau24"
+            ),
+            noiseTokens = setOf("de", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "now"),
+            regionTokens = emptySet(),
+            aliases = mapOf(
+                "ard" to listOf("das", "erste"),
+                "ii" to listOf("zwei"),
+            ),
+        ),
+    )
+
+    val ITALY = CountryBucket(
+        label = "Italy",
+        bucketId = "dynbucket:Italy",
+        localityCode = "IT",
+        lineup = ChannelLineup(
+            displayNames = listOf(
+                "Rai 1",
+                "Canale 5",
+                "Rai 3",
+                "Rai 2",
+                "Italia 1",
+                "Rete 4",
+                "La7",
+                "Real Time",
+                "DMAX",
+                "Rai Yoyo",
+                "Iris",
+                "Cielo",
+                "Top Crime",
+                "Rai Premium",
+                "Rai Movie",
+                "Boing",
+                "Rai 4"
+            ),
+            noiseTokens = setOf("it", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "now"),
+            regionTokens = emptySet(),
+            aliases = mapOf(
+                "rai1" to listOf("rai", "1"),
+                "rai2" to listOf("rai", "2"),
+                "rai3" to listOf("rai", "3"),
+                "rai4" to listOf("rai", "4"),
+            ),
+        ),
+    )
+
+    val PORTUGAL = CountryBucket(
+        label = "Portugal",
+        bucketId = "dynbucket:Portugal",
+        localityCode = "PT",
+        lineup = ChannelLineup(
+            displayNames = listOf(
+                "RTP1",
+                "RTP2",
+                "RTP Notícias",
+                "RTP Memória",
+                "SIC",
+                "TVI",
+                "ARTV"
+            ),
+            noiseTokens = setOf("pt", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "now"),
+            regionTokens = emptySet(),
+            aliases = mapOf(
+                "rtp1" to listOf("rtp", "1"),
+                "rtp2" to listOf("rtp", "2"),
+            ),
+        ),
+    )
+
+    val GREECE = CountryBucket(
+        label = "Greece",
+        bucketId = "dynbucket:Greece",
+        localityCode = "GR",
+        lineup = ChannelLineup(
+            displayNames = listOf(
+                "Mega",
+                "Alpha TV",
+                "ANT1",
+                "Skai TV",
+                "Star",
+                "Open TV",
+                "ERT1",
+                "Makedonia TV",
+                "ERT3",
+                "ERT2"
+            ),
+            noiseTokens = setOf("gr", "hd", "sd", "raw", "fhd", "uhd", "4k", "vip", "now"),
+            regionTokens = emptySet(),
+        ),
+    )
+
+    /** Ireland shares most of its EPG with the UK: the Saorview (ROI) terrestrial
+     *  order first, then the shared UK lineup behind it - so BBC One, ITV (UTV in the
+     *  north), Channel 4, Sky channels and the rest sit after the Irish channels in
+     *  the same row. */
+    val IRELAND = CountryBucket(
+        label = "Ireland",
+        bucketId = "dynbucket:Ireland",
+        localityCode = "IE",
+        lineup = ChannelLineup(
+            displayNames = listOf(
+                "RTÉ One",
+                "RTÉ2",
+                "TG4",
+                "TG4 +1",
+                "Cúla4",
+                "Virgin Media One",
+                "Virgin Media Two",
+                "Virgin Media Three",
+                "Virgin Media Four",
+                "RTÉ KIDSjr",
+                "RTÉ One +1",
+                "RTÉ2 +1",
+                "RTÉ News",
+                "Oireachtas TV",
+                "Sky News",
+                "BBC One Northern Ireland",
+                "BBC Two Northern Ireland",
+                "UTV",
+                "Channel 4",
+                "5",
+            ) + UkSkyChannels.DISPLAY_NAMES,
+            noiseTokens = UkSkyChannels.NOISE_TOKENS + "ie",
+            regionTokens = UkSkyChannels.REGION_TOKENS,
+        ),
+    )
+
+    /** Sidebar order: UK first (the established row), then USA, France, Spain,
+     *  Germany, Italy, Portugal, Greece, Ireland. */
+    val ALL: List<CountryBucket> = listOf(UK, USA, FRANCE, SPAIN, GERMANY, ITALY, PORTUGAL, GREECE, IRELAND)
 
     fun forBucketId(bucketId: String?): CountryBucket? = ALL.firstOrNull { it.bucketId == bucketId }
 

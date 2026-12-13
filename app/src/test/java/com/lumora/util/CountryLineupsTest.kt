@@ -40,6 +40,63 @@ class CountryLineupsTest {
     }
 
     @Test
+    fun `germany lineup matches panel spellings`() {
+        val de = CountryLineups.GERMANY.lineup
+        assertTrue(de.indexOf("Das Erste") < de.indexOf("RTL"))
+        assertTrue(de.matches("DE: DAS ERSTE HD"))
+        assertTrue(de.matches("ZDF HD"))
+        assertTrue(de.matches("RTL II"))
+        assertTrue(de.matches("Super RTL"))
+        assertEquals(de.indexOf("RTL Zwei"), de.indexOf("RTL II"))
+        assertEquals(-1, de.indexOf("TF1"))
+    }
+
+    @Test
+    fun `italy lineup matches panel spellings`() {
+        val it = CountryLineups.ITALY.lineup
+        assertEquals(0, it.indexOf("Rai 1"))
+        assertTrue(it.matches("IT: RAI 1 HD"))
+        assertTrue(it.matches("Rai1"))
+        assertTrue(it.matches("Canale 5"))
+        assertTrue(it.indexOf("Rai 1") < it.indexOf("Canale 5"))
+        assertEquals(-1, it.indexOf("TF1"))
+    }
+
+    @Test
+    fun `portugal lineup matches panel spellings`() {
+        val pt = CountryLineups.PORTUGAL.lineup
+        assertEquals(0, pt.indexOf("RTP1"))
+        assertTrue(pt.matches("PT: RTP 1 HD"))
+        assertTrue(pt.matches("SIC"))
+        assertTrue(pt.indexOf("RTP1") < pt.indexOf("SIC"))
+        assertEquals(-1, pt.indexOf("TF1"))
+    }
+
+    @Test
+    fun `greece lineup matches panel spellings`() {
+        val gr = CountryLineups.GREECE.lineup
+        assertTrue(gr.matches("GR: ALPHA TV"))
+        assertTrue(gr.matches("ERT1"))
+        assertTrue(gr.indexOf("Mega") < gr.indexOf("ERT1"))
+        assertEquals(-1, gr.indexOf("TF1"))
+    }
+
+    @Test
+    fun `ireland lineup is irish channels then the shared uk lineup`() {
+        val ie = CountryLineups.IRELAND.lineup
+        assertEquals(0, ie.indexOf("RTÉ One"))
+        assertTrue(ie.matches("RTE One HD"))
+        assertTrue(ie.matches("Virgin Media One"))
+        assertTrue(ie.matches("TG4"))
+        // Shared UK channels sit after the Irish block, still matched.
+        assertTrue(ie.matches("UK: BBC 1 HD"))
+        assertTrue(ie.matches("ITV1 Granada"))
+        assertTrue(ie.matches("TLC"))
+        assertTrue(ie.indexOf("RTÉ One") < ie.indexOf("BBC One"))
+        assertEquals(-1, ie.indexOf("TF1"))
+    }
+
+    @Test
     fun `locality gate follows the regions setting`() {
         // No filter set = All regions: every country row shows.
         assertTrue(CountryLineups.localityEnabled("UK", emptySet()))
@@ -52,5 +109,7 @@ class CountryLineupsTest {
         assertEquals("US", CountryLineups.forBucketId("dynbucket:USA")?.localityCode)
         assertEquals("FR", CountryLineups.forBucketId("dynbucket:France")?.localityCode)
         assertEquals("ES", CountryLineups.forBucketId("dynbucket:Spain")?.localityCode)
+        assertEquals("IE", CountryLineups.forBucketId("dynbucket:Ireland")?.localityCode)
+        assertFalse(CountryLineups.localityEnabled("IE", setOf("UK")))
     }
 }
