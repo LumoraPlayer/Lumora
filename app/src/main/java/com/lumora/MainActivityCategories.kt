@@ -1888,7 +1888,12 @@ internal suspend fun MainActivity.applyCategoryFilter(
      *  entering the tab fresh - the guide's scroll position and focus are then the viewer's
      *  and must not jump back to the top, which is what the unconditional scroll resets
      *  below did on every load. */
-    refreshLiveInPlace: Boolean = false
+    refreshLiveInPlace: Boolean = false,
+    /** The channel selectTab tuned the preview to on this Live open (last focused, else
+     *  last played). When it is present in the filtered guide, focus and preview follow
+     *  it instead of the list head - focusing the head retuned the preview to the
+     *  top-of-list channel on every tab open, overruling the last-watched tune. */
+    liveOpenPreview: Channel? = null
 ) {
     // Claim this run. Anything that resumes from the background filter below only gets to
     // touch an adapter if no newer switch has started since - see categoryFilterGeneration.
@@ -1956,12 +1961,20 @@ internal suspend fun MainActivity.applyCategoryFilter(
                 return
             }
             hideContentEmptyState(restoreFocusTo = binding.liveContent)
+            // Where a fresh Live open lands: the open-preview channel when this run
+            // carries one and it survives the filter, else the list head.
+            val openTargetIndex = if (focusFirstLiveChannel && !refreshLiveInPlace) {
+                liveOpenPreview?.let { preview -> filtered.indexOfFirst { it.id == preview.id } }
+                    ?.takeIf { it >= 0 } ?: 0
+            } else {
+                -1
+            }
             val commit = Runnable {
                 updateGuideRowWrap()
                 if (focusFirstLiveChannel && !refreshLiveInPlace) {
-                    val first = filtered.firstOrNull()
-                    if (first != null) {
-                        requestPreviewLoad(first)
+                    val target = filtered.getOrNull(openTargetIndex)
+                    if (target != null) {
+                        requestPreviewLoad(target)
                         // submitList's commit callback fires once the diff is applied, but the
                         // row's ViewHolder isn't necessarily laid out yet on this same frame - a
                         // single post() still occasionally lands before RecyclerView's own
@@ -1969,7 +1982,7 @@ internal suspend fun MainActivity.applyCategoryFilter(
                         // request to be queued, the second runs after it's actually done.
                         binding.liveContent.post {
                             binding.liveContent.post {
-                                (binding.liveContent.findViewHolderForAdapterPosition(0) as? LiveGuideAdapter.RowViewHolder)
+                                (binding.liveContent.findViewHolderForAdapterPosition(openTargetIndex) as? LiveGuideAdapter.RowViewHolder)
                                     ?.requestChannelFocus()
                             }
                         }
@@ -1977,7 +1990,9 @@ internal suspend fun MainActivity.applyCategoryFilter(
                 }
             }
             if (wholesale) liveAdapter.replaceAll(filtered, commit) else liveAdapter.submitList(filtered, commit)
-            if (!refreshLiveInPlace) binding.liveContent.scrollToPosition(0)
+            if (!refreshLiveInPlace) {
+                binding.liveContent.scrollToPosition(if (openTargetIndex > 0) openTargetIndex else 0)
+            }
         }
         1 -> applyVodTabFilter(
             tab = 1,

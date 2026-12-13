@@ -406,6 +406,15 @@ internal fun MainActivity.selectTab(index: Int) {
     // it needs one, so the outgoing tab's must not linger over it.
     hideContentEmptyState()
     mainHandler.removeCallbacks(downloadsProgressRunnable)
+    // The channel this Live open tunes the preview to: what was last focused, else the
+    // last channel played. Captured here so the filter pass below can focus that row
+    // (and keep its preview) instead of the list head - focusing the head retuned the
+    // preview to the top-of-list channel on every tab open.
+    val liveOpenPreviewChannel: Channel? = if (index == 0) {
+        previewCandidate(lastFocusedLiveChannel) ?: lastPlayedLiveChannel()
+    } else {
+        null
+    }
     if (index == 0) {
         // releaseLivePreview() (called when leaving Live TV for any other tab) stops
         // and releases the preview player entirely - just re-showing the pane here
@@ -413,9 +422,7 @@ internal fun MainActivity.selectTab(index: Int) {
         // reload. Explicitly reload whatever channel was last focused.
         showLivePreviewPane()
         buildGuideHeader()
-        // Nothing focused yet (cold start): tune to the last channel played, so the pane
-        // shows something useful instead of staying blank until the first D-pad press.
-        (previewCandidate(lastFocusedLiveChannel) ?: lastPlayedLiveChannel())?.let { requestPreviewLoad(it) }
+        liveOpenPreviewChannel?.let { requestPreviewLoad(it) }
     } else {
         releaseLivePreview()
     }
@@ -604,7 +611,11 @@ internal fun MainActivity.selectTab(index: Int) {
             }
         }
         submitCategories(categories)
-        applyCategoryFilter(focusFirstLiveChannel = index == 0, refreshLiveInPlace = alreadyOnLiveTab)
+        applyCategoryFilter(
+            focusFirstLiveChannel = index == 0,
+            refreshLiveInPlace = alreadyOnLiveTab,
+            liveOpenPreview = liveOpenPreviewChannel,
+        )
         // Always scroll back to the very top of the sidebar when switching tabs, so the
         // first row (Live TV's "Show all categories" toggle, Films/Series' first row) is
         // what's on screen rather than wherever the previous tab was scrolled to - and,

@@ -3124,8 +3124,11 @@ internal fun MainActivity.hidePlayer(restorePreview: Boolean = true) {
         // Never restore an adult channel into the preview: that pane renders unprompted as
         // soon as the player closes. Exiting one falls back to the most recent all-ages
         // channel instead (recentLiveChannels already excludes adult entries).
-        val previewTarget = previewCandidate(lastFocusedLiveChannel)
-            ?: previewCandidate(wasPlaying)
+        // Just-watched wins over last-focused: a play launched from search, Home or the
+        // Sports board never updated the guide's focus, and preferring that stale row
+        // resumed the preview on a channel the viewer had merely browsed past.
+        val previewTarget = previewCandidate(wasPlaying)
+            ?: previewCandidate(lastFocusedLiveChannel)
             ?: lastPlayedLiveChannel()
         previewTarget?.let { requestPreviewLoad(it) }
         if (previewTarget != null) {
