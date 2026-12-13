@@ -940,7 +940,12 @@ internal suspend fun MainActivity.applyVodTabFilter(
             // A fresh LayoutManager forfeits scroll/focus state on every re-apply - a
             // catalogue build landing under the open tab then read as a full reload of
             // the screen. Keep the existing one while shelves are already showing.
-            if (recycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager) {
+            // GridLayoutManager IS a LinearLayoutManager, so exclude it explicitly:
+            // keeping it laid the shelves out one grid column wide, and their
+            // horizontal poster rows overlapped into the neighbouring cells.
+            if (recycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager ||
+                recycler.layoutManager is androidx.recyclerview.widget.GridLayoutManager
+            ) {
                 recycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
             }
             recycler.bindAdapterIfChanged(shelfAdapter)
