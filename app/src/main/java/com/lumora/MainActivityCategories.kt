@@ -29,8 +29,7 @@ import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
 import com.lumora.anime.AnimeCatalogClient
 import com.lumora.parser.XtreamClient
-import com.lumora.util.UkSkyChannels
-import com.lumora.util.UK_BUCKET_ID
+import com.lumora.util.CountryLineups
 import com.lumora.util.deriveBrandCategories
 import com.lumora.util.groupCategories
 import com.lumora.util.normalizeLiveChannelKey
@@ -1035,13 +1034,12 @@ internal fun MainActivity.buildCategoryRows(
         // The one preference this pass reads - folded into the fingerprint below so toggling
         // it invalidates the cached rows like any other input would.
         val alphabeticalLiveCategories = prefs.getBoolean(PREF_ALPHABETICAL_LIVE_CATEGORIES, false)
-        // The UK bucket follows the Regions setting: shown only when UK is an enabled
-        // locality (or no locality filter is set, which means All). Folded into the
+        // Country buckets follow the Regions setting: each shows only when its locality
+        // is enabled (or no locality filter is set, which means All). Folded into the
         // rows fingerprint below because toggling Regions can leave the channel list
-        // itself unchanged (untagged channels pass either way) while the row must
+        // itself unchanged (untagged channels pass either way) while the rows must
         // appear/disappear.
-        val ukLocalityEnabled = com.lumora.data.ProfileStore.effectiveRegions(prefs)
-            .let { it.isEmpty() || "UK" in it }
+        val effectiveRegions = com.lumora.data.ProfileStore.effectiveRegions(prefs)
         // The rows are a function of this function's *code* as much as of its
         // arguments - which rows exist at all (the collapse row, say) changes between
         // builds while catalog and prefs stay identical, so a fingerprint over inputs
@@ -1055,7 +1053,7 @@ internal fun MainActivity.buildCategoryRows(
         val rowsPrefsPart =
             "rows:$tab:${BuildConfig.VERSION_CODE}.$CATEGORY_ROWS_LOGIC_VERSION:${pinned.hashCode()}:${hiddenIds.hashCode()}:" +
                 "${expanded.hashCode()}:${animeSections.hashCode()}:${favoriteChannelIds.hashCode()}:" +
-                "${versionsById.size}:$useClassicLayout:$categorize:$alphabeticalLiveCategories:$ukLocalityEnabled"
+                "${versionsById.size}:$useClassicLayout:$categorize:$alphabeticalLiveCategories:${effectiveRegions.hashCode()}"
         val fingerprint = if (catalogKey != null) {
             // A DB-backed list cannot be hashed item by item cheaply - the caller supplies
             // a key over the stored catalogue instead (count + max sort keys).
@@ -1402,35 +1400,43 @@ internal fun MainActivity.buildCategoryRows(
                     }
                 } else allUnits
             } else allUnits
-            // The UK bucket: unlike the keyword buckets above it is matched channel by
-            // channel against the Sky lineup (see UkSkyChannels), because a
-            // panel's UK channels sit in provider categories with every other name
-            // imaginable - the membership test is the Sky list itself, and the
-            // guide orders the category by it (see applyCategoryFilter).
-            val ukRows = if (tab == 0 && ukLocalityEnabled) {
-                val ukChannels = list.filter { UkSkyChannels.matches(it.name) }
-                val ukIds = ukChannels.map { it.id }.toSet()
-                if (ukIds.isEmpty()) {
-                    emptyList()
-                } else {
-                    listOf(
-                        CategoryFilter(
-                            id = UK_BUCKET_ID,
-                            name = "UK",
-                            // The guide dedupes variants to one row per Sky entry
-                            // (see applyCategoryFilter), so the count is distinct
-                            // entries, not every variant copy.
-                            count = ukChannels.distinctBy { UkSkyChannels.indexOf(it.name) }.size,
-                            pinned = pinned.contains(UK_BUCKET_ID),
-                            channelIds = ukIds,
-                            isDynamic = true,
+            // Country buckets: unlike the keyword buckets above they are matched channel
+            // by channel against a published national lineup (see CountryLineups),
+            // because a panel's UK channels sit in provider categories with every other
+            // name imaginable - the membership test is the lineup itself, and the guide
+            // orders each category by it (see applyCategoryFilter). Each row shows only
+            // when its locality is enabled in Regions (or no filter is set).
+            val countryRows = if (tab == 0) {
+                CountryLineups.ALL.flatMap { bucket ->
+                    val enabled = CountryLineups.localityEnabled(bucket.localityCode, effectiveRegions)
+                    if (!enabled) {
+                        perf("countryBucket", System.currentTimeMillis(), "${bucket.label} locality=off regions=$effectiveRegions")
+                        return@flatMap emptyList()
+                    }
+                    val matched = list.filter { bucket.lineup.matches(it.name) }
+                    perf("countryBucket", System.currentTimeMillis(), "${bucket.label} matched=${matched.size}")
+                    if (matched.isEmpty()) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            CategoryFilter(
+                                id = bucket.bucketId,
+                                name = bucket.label,
+                                // The guide dedupes variants to one row per lineup entry
+                                // (see applyCategoryFilter), so the count is distinct
+                                // entries, not every variant copy.
+                                count = matched.distinctBy { bucket.lineup.indexOf(it.name) }.size,
+                                pinned = pinned.contains(bucket.bucketId),
+                                channelIds = matched.map { it.id }.toSet(),
+                                isDynamic = true,
+                            )
                         )
-                    )
+                    }
                 }
             } else {
                 emptyList()
             }
-            (ukRows + rows) to enhancedUnits
+            (countryRows + rows) to enhancedUnits
         } else {
             emptyList<CategoryFilter>() to allUnits
         }
@@ -1964,15 +1970,16 @@ internal suspend fun MainActivity.applyCategoryFilter(
                     else -> source.filter { it.filterKey() in matchIds }
                 }
             }
-            // The UK bucket presents its channels in Sky EPG order, not provider
-            // order - the whole point of the row. Stable sort, then one row per Sky
+            // A country bucket presents its channels in lineup order, not provider
+            // order - the whole point of the row. Stable sort, then one row per lineup
             // entry: a panel's BBC One variants (London/NI/Wales, HD/4K, "BBC 1" vs
             // "BBC One") all canonicalise to the same entry and would otherwise fill
             // the top of the guide with copies of the same channel.
-            val filtered = if (selectedRowId == UK_BUCKET_ID) {
+            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
+            val filtered = if (countryLineup != null) {
                 filteredUnordered
-                    .sortedBy { UkSkyChannels.indexOf(it.name) }
-                    .distinctBy { UkSkyChannels.indexOf(it.name) }
+                    .sortedBy { countryLineup.indexOf(it.name) }
+                    .distinctBy { countryLineup.indexOf(it.name) }
             } else {
                 filteredUnordered
             }
@@ -2787,8 +2794,10 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *  16: UK bucket source switches from the Freeview list to the Sky EPG list
  *     (tvguide.co.uk/sky).
  *  17: UK matcher aliases for glued ITV2/3/4 and BBC3 tokens; "central" no longer a
- *     region token (it ate half of Comedy Central). */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 17
+ *     region token (it ate half of Comedy Central).
+ *  18: country buckets generalized - USA/France/Spain rows alongside UK, each gated
+ *     on its Regions locality. */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 19
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */

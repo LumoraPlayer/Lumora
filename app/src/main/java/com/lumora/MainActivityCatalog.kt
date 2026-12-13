@@ -12,8 +12,7 @@ import com.lumora.model.CategoryFilter
 import com.lumora.model.Channel
 import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
-import com.lumora.util.UkSkyChannels
-import com.lumora.util.UK_BUCKET_ID
+import com.lumora.util.CountryLineups
 import com.lumora.util.isAdultCategory
 import com.lumora.util.groupLiveQualityVersions
 import com.lumora.util.withoutBackupOnlyGroups
@@ -416,11 +415,12 @@ internal fun MainActivity.renderLivePartial() {
                     else -> source.filter { it.filterKey() in matchIds }
                 }
             }
-            // UK bucket ordering + per-entry dedupe mirror applyCategoryFilter - see there.
-            val filtered = if (selectedRowId == UK_BUCKET_ID) {
+            // Country bucket ordering + per-entry dedupe mirror applyCategoryFilter - see there.
+            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
+            val filtered = if (countryLineup != null) {
                 filteredUnordered
-                    .sortedBy { UkSkyChannels.indexOf(it.name) }
-                    .distinctBy { UkSkyChannels.indexOf(it.name) }
+                    .sortedBy { countryLineup.indexOf(it.name) }
+                    .distinctBy { countryLineup.indexOf(it.name) }
             } else {
                 filteredUnordered
             }

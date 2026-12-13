@@ -4,7 +4,7 @@
 ## 8.3
 
 ### Live TV
-- **A UK category, in Sky EPG order.** Live TV gains a dynamic UK row built from the Sky channel list at tvguide.co.uk/sky: every channel whose name matches a Sky entry (panel spellings like "UK: BBC 1 HD", "ITV1 Granada" and "TLC UK" all resolve, quality/region variants included) is filed under it, and the guide presents them in Sky's own channel order rather than the provider's. The source list was refreshed from Freeview to Sky the same day; the row hides/pins like every other dynamic bucket.
+- **Country categories in lineup order: UK first, now joined by USA, France and Spain.** Live TV gains dynamic country rows built from published national lineups - Sky's EPG list for the UK (tvguide.co.uk/sky), Wikipedia's US pay-TV list, France's TNT numbering and Spain's TDT numbering. Every channel whose name matches an entry (panel spellings, quality/region variants and +1s included) is filed under its country, one row per canonical channel, presented in that lineup's own order rather than the provider's. Each row follows the Regions setting: it shows only when its country is an enabled locality (or no filter is set), and hides/pins like every other dynamic bucket.
 
 ## 8.2
 
