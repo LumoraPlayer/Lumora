@@ -594,6 +594,10 @@ class MainActivity : AppCompatActivity() {
     // auto-load). A second OK on the same channel opens it fullscreen.
     internal var previewTargetChannel: Channel? = null
     internal var previewLoadRunnable: Runnable? = null
+    /** The delayed "Loading…" row a tab switch arms. Held so the next switch can cancel the
+     *  previous one: it used to be a local, and a superseded 250 ms runnable then hid a pane
+     *  that had already rendered and left the spinner up until the next tab change. */
+    internal var tabLoadingGraceRunnable: Runnable? = null
     internal var previewVersionGroup: List<Channel> = emptyList()
     internal var previewVersionIndex = 0
     internal var previewBlackFrameStreak = 0
@@ -2044,6 +2048,9 @@ class MainActivity : AppCompatActivity() {
     /** A focused target the knob can drive. A projected car window is often in touch mode
      *  with nothing focused, where requestFocus() on a view that is not focusable-in-touch-mode
      *  fails - force it, the same trick the disclaimer handoff and focusCarDisclaimerButton use. */
+    // View.FOCUS_FORWARD is a documented direction for focusSearch(); lint's constant list
+    // only names the four geometric ones.
+    @android.annotation.SuppressLint("WrongConstant")
     private fun carEnsureFocus(): View? {
         currentFocus?.takeIf { it.isShown && it.isFocusable }?.let { return it }
         val target = carFocusCandidate() ?: binding.root.focusSearch(View.FOCUS_FORWARD) ?: return null

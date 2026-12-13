@@ -16,9 +16,17 @@ import org.junit.Test
 class HostExceptionPropagationTest {
 
     companion object {
-        init {
-            System.getProperty("test.quickjs.so")?.let { System.load(it) }
-        }
+        private val nativeLoaded: Boolean = System.getProperty("test.quickjs.so")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { path -> runCatching { System.load(path) }.isSuccess } ?: false
+    }
+
+    @org.junit.Before
+    fun requireQuickJs() {
+        org.junit.Assume.assumeTrue(
+            "QuickJS desktop native lib not provided (see JsPluginEngineTest for how to build it)",
+            nativeLoaded,
+        )
     }
 
     @Test

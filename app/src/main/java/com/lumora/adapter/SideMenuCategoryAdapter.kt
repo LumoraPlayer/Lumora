@@ -67,9 +67,17 @@ class SideMenuCategoryAdapter(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        if (attachedList === recyclerView) attachedList = null
         super.onDetachedFromRecyclerView(recyclerView)
         cancelPendingWork()
     }
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        attachedList = recyclerView
+    }
+
+    private var attachedList: RecyclerView? = null
 
     /** Back-out handler for LEFT inside the column - see the class comment. */
     var onLeftPressed: (() -> Unit)? = null
@@ -81,13 +89,22 @@ class SideMenuCategoryAdapter(
     var onRightPressed: ((CategoryFilter) -> Unit)? = null
 
     fun setSelected(id: String?) {
+        // Same deferral as CategoryAdapter: notifyItemChanged must not land while the
+        // LayoutManager is walking its children, or a rebuilt row leaves RecyclerView trying
+        // to attach a view that is already attached.
+        val list = attachedList
+        if (list != null && list.isComputingLayout) {
+            list.post { setSelected(id) }
+            return
+        }
         val oldId = selectedId
         if (oldId == id) return
         selectedId = id
-        val oldIdx = currentList.indexOfFirst { it.id == oldId }
-        if (oldIdx >= 0) notifyItemChanged(oldIdx)
-        val newIdx = currentList.indexOfFirst { it.id == id }
-        if (newIdx >= 0 && newIdx != oldIdx) notifyItemChanged(newIdx)
+        val current = currentList
+        val oldIdx = current.indexOfFirst { it.id == oldId }
+        if (oldIdx in current.indices) notifyItemChanged(oldIdx)
+        val newIdx = current.indexOfFirst { it.id == id }
+        if (newIdx in current.indices && newIdx != oldIdx) notifyItemChanged(newIdx)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {

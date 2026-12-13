@@ -25,6 +25,8 @@ class DisplayFrameRateController(private val surfaceView: SurfaceView) {
     private val handler = Handler(Looper.getMainLooper())
     private var requestedRate: Float? = null
     private var appliedRate: Float? = null
+    /** The Surface [appliedRate] was applied to; a recreated Surface needs the vote again. */
+    private var appliedSurface: android.view.Surface? = null
     private val applyRunnable = Runnable { apply(requestedRate) }
 
     /** Ask for [rate] after the zap settles; null releases the vote. */
@@ -49,7 +51,18 @@ class DisplayFrameRateController(private val surfaceView: SurfaceView) {
     private fun apply(rate: Float?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val surface = runCatching { surfaceView.holder.surface }.getOrNull() ?: return
-        if (!surface.isValid) return
+        if (!surface.isValid) {
+            // The Surface is gone (the layout was hidden, or the surface was recreated), so
+            // nothing is applied to *it*: forget the vote. `appliedRate` records a value, not
+            // the Surface it went to, and keeping it made the recreated Surface inherit "already
+            // applied" and stay unmatched for the rest of the session.
+            appliedRate = null
+            return
+        }
+        if (appliedSurface !== surface) {
+            appliedSurface = surface
+            appliedRate = null
+        }
 
         if (rate == null || !rate.isFinite() || rate !in MIN_RATE..MAX_RATE) {
             if (appliedRate == null) return

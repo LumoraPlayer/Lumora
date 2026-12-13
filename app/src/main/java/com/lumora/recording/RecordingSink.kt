@@ -105,21 +105,23 @@ internal class WebDavRecordingSink(
         stream.flush()
         stream.close()
         var lastError: Exception? = null
-        try {
-            // A multi-hour upload has more ways to fail than an ordinary request; retry a
-            // couple of times before giving up so a brief Wi-Fi drop does not lose it.
-            repeat(3) { attempt ->
-                try {
-                    return webDavClient.upload(config, remotePath, tempFile, contentType)
-                } catch (e: Exception) {
-                    lastError = e
-                    if (attempt < 2) kotlinx.coroutines.delay(2000)
-                }
+        // A multi-hour upload has more ways to fail than an ordinary request; retry a
+        // couple of times before giving up so a brief Wi-Fi drop does not lose it.
+        repeat(3) { attempt ->
+            try {
+                val url = webDavClient.upload(config, remotePath, tempFile, contentType)
+                // Only a completed upload may drop the only copy of the capture. The temp
+                // file used to be deleted in a finally block, so three failed attempts (NAS
+                // asleep, Wi-Fi gone, a 5xx) destroyed hours of recording that could have
+                // been retried; the 24-hour orphan janitor in RecordingService now owns it.
+                runCatching { tempFile.delete() }
+                return url
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < 2) kotlinx.coroutines.delay(2000)
             }
-            throw lastError ?: IOException("WebDAV upload failed")
-        } finally {
-            runCatching { tempFile.delete() }
         }
+        throw lastError ?: IOException("WebDAV upload failed")
     }
 
     override suspend fun discard() {

@@ -495,8 +495,62 @@ class BackupManager(private val context: Context) {
         val backup: Boolean = false,
         // Simultaneous-connection limit (0 = unknown). Defaulted so old backups import as
         // "unknown" instead of pretending the account allows none.
-        val maxConnections: Int = 0
-    )
+        val maxConnections: Int = 0,
+        // Narrowed import selection and measured-catalogue identity (see
+        // IptvProviderConfig). These were missing from the DTO, so a restore silently reset
+        // them: empty sets mean "no narrowing", so a six-figure panel the user had narrowed
+        // to a few categories downloaded the whole catalogue again, a NO_CATEGORIES section
+        // ("import nothing") became "import everything", and the duplicate-panel check lost
+        // the fingerprint it had measured. Nullable and defaulted so every backup written
+        // before these fields existed still imports exactly as it did.
+        val liveCategoryIds: Set<String>? = null,
+        val movieCategoryIds: Set<String>? = null,
+        val seriesCategoryIds: Set<String>? = null,
+        val catalogueBytes: Long? = null,
+        val catalogueFingerprint: String? = null
+    ) {
+        companion object {
+            /** The export half. Lives here rather than in [BackupManager] so the fields above
+             *  can be round-trip tested without an Android Context. */
+            internal fun from(config: IptvProviderConfig): IptvProviderBackup = IptvProviderBackup(
+                id = config.id, type = config.type, name = config.name, enabled = config.enabled,
+                liveEnabled = config.liveEnabled,
+                moviesEnabled = config.moviesEnabled,
+                seriesEnabled = config.seriesEnabled, url = config.url,
+                username = config.username, password = config.password,
+                userAgent = config.userAgent, discoveredBy = config.discoveredBy,
+                stalkerSerialNumber = config.stalkerSerialNumber,
+                stalkerDeviceId = config.stalkerDeviceId,
+                stalkerDeviceId2 = config.stalkerDeviceId2,
+                backup = config.backup, maxConnections = config.maxConnections,
+                liveCategoryIds = config.liveCategoryIds,
+                movieCategoryIds = config.movieCategoryIds,
+                seriesCategoryIds = config.seriesCategoryIds,
+                catalogueBytes = config.catalogueBytes,
+                catalogueFingerprint = config.catalogueFingerprint
+            )
+        }
+
+        /** The import half. */
+        internal fun toConfig(): IptvProviderConfig = IptvProviderConfig(
+            id = id, type = type, name = name, enabled = enabled,
+            liveEnabled = liveEnabled, moviesEnabled = moviesEnabled,
+            seriesEnabled = seriesEnabled, url = url, username = username,
+            password = password, userAgent = userAgent, discoveredBy = discoveredBy,
+            stalkerSerialNumber = stalkerSerialNumber, stalkerDeviceId = stalkerDeviceId,
+            stalkerDeviceId2 = stalkerDeviceId2,
+            backup = backup, maxConnections = maxConnections,
+            // orEmpty, not "treat null as empty set": a backup that predates these fields
+            // must restore to "no narrowing" (empty) exactly as before, and a
+            // present-but-empty set must stay empty for the same reason. NO_CATEGORIES rides
+            // inside the set untouched.
+            liveCategoryIds = liveCategoryIds.orEmpty(),
+            movieCategoryIds = movieCategoryIds.orEmpty(),
+            seriesCategoryIds = seriesCategoryIds.orEmpty(),
+            catalogueBytes = catalogueBytes,
+            catalogueFingerprint = catalogueFingerprint
+        )
+    }
 
     /** One MediaServerConfig (Jellyfin/Silo/Plex session), round-tripped through the JSON backup. */
     data class MediaServerBackup(
@@ -933,15 +987,7 @@ class BackupManager(private val context: Context) {
         return result
     }
 
-    private fun IptvProviderConfig.toBackup() = IptvProviderBackup(
-        id = id, type = type, name = name, enabled = enabled,
-        liveEnabled = liveEnabled, moviesEnabled = moviesEnabled,
-        seriesEnabled = seriesEnabled, url = url, username = username,
-        password = password, userAgent = userAgent, discoveredBy = discoveredBy,
-        stalkerSerialNumber = stalkerSerialNumber, stalkerDeviceId = stalkerDeviceId,
-        stalkerDeviceId2 = stalkerDeviceId2,
-        backup = backup, maxConnections = maxConnections
-    )
+    private fun IptvProviderConfig.toBackup() = IptvProviderBackup.from(this)
 
     private fun MediaServerConfig.toBackup() = MediaServerBackup(
         id = id, type = type, name = name, enabled = enabled,
@@ -949,16 +995,6 @@ class BackupManager(private val context: Context) {
         token = token, userId = userId, accountToken = accountToken,
         liveEnabled = liveEnabled, moviesEnabled = moviesEnabled,
         seriesEnabled = seriesEnabled
-    )
-
-    private fun IptvProviderBackup.toConfig() = IptvProviderConfig(
-        id = id, type = type, name = name, enabled = enabled,
-        liveEnabled = liveEnabled, moviesEnabled = moviesEnabled,
-        seriesEnabled = seriesEnabled, url = url, username = username,
-        password = password, userAgent = userAgent, discoveredBy = discoveredBy,
-        stalkerSerialNumber = stalkerSerialNumber, stalkerDeviceId = stalkerDeviceId,
-        stalkerDeviceId2 = stalkerDeviceId2,
-        backup = backup, maxConnections = maxConnections
     )
 
     private fun MediaServerBackup.toConfig() = MediaServerConfig(

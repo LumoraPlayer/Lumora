@@ -323,10 +323,16 @@ internal fun MainActivity.setupPlayerControls() {
     gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(e: MotionEvent): Boolean {
             val width = binding.playerLayout.width
+            val duration = playerManager.duration
+            // A live stream (and a VOD that has not prepared yet) reports C.TIME_UNSET or 0.
+            // Clamping the forward seek to max(duration, 0) used to turn every right-half
+            // double-tap into a jump to position 0 - straight into the start of the DVR
+            // window on live TV. With no known duration, only the backward half can seek.
             val target = if (e.x < width / 2) {
                 (playerManager.currentPosition - GESTURE_SEEK_MS).coerceAtLeast(0L)
             } else {
-                (playerManager.currentPosition + GESTURE_SEEK_MS).coerceAtMost(maxOf(playerManager.duration, 0L))
+                if (duration <= 0) return false
+                (playerManager.currentPosition + GESTURE_SEEK_MS).coerceAtMost(duration)
             }
             playerManager.seekTo(target)
             // Visible feedback for the seek - the time label updates via progressRunnable.

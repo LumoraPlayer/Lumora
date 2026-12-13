@@ -17,10 +17,10 @@ import okhttp3.Response
 class JellyfinAuthInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val host = JellyfinSession.serverHost
-        val token = JellyfinSession.accessToken
-        val emby = JellyfinSession.isEmby
-        if (host == null || token == null || (request.url.host != host && !request.url.host.endsWith(".$host")) ||
+        // Looked up by the request's own host, so several configured servers each get their
+        // own token instead of only whichever one authenticated last (see JellyfinSession).
+        val credential = JellyfinSession.credentialFor(request.url.host)
+        if (credential == null ||
             !request.header("Authorization").isNullOrBlank() ||
             !request.header("X-Emby-Token").isNullOrBlank() ||
             request.url.queryParameter("ApiKey") != null ||
@@ -35,10 +35,10 @@ class JellyfinAuthInterceptor : Interceptor {
                     // and device fields, so a token-only Authorization value is not the right
                     // shape there; X-Emby-Token is what the server documents for every
                     // authenticated request (images included).
-                    if (emby) {
-                        header("X-Emby-Token", token)
+                    if (credential.emby) {
+                        header("X-Emby-Token", credential.token)
                     } else {
-                        header("Authorization", "MediaBrowser Token=\"$token\"")
+                        header("Authorization", "MediaBrowser Token=\"${credential.token}\"")
                     }
                 }
                 .build()

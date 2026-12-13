@@ -22,6 +22,18 @@ import java.net.URLEncoder
 
 private const val TAG = "XtreamClient"
 
+/**
+ * A request URL with everything but scheme/host/port removed, for logcat.
+ *
+ * Every Xtream endpoint carries the account in the query string
+ * (`player_api.php?username=…&password=…`), and some stream URLs carry it in the path
+ * (`/live/USER/PASS/123.ts`). Logcat is readable by other apps on older/rooted devices, so
+ * the host is all a diagnostic line may keep - the same rule the session log and crash
+ * reports follow.
+ */
+private fun String.redactedForLog(): String = com.lumora.diagnostics.SessionLog.redact(this)
+
+
 /** How much a bulk list has to advance before it reports progress again. */
 private const val PROGRESS_STEP_BYTES = 512L * 1024
 
@@ -132,7 +144,7 @@ class XtreamClient(private val client: OkHttpClient) {
     suspend fun authenticate(provider: Provider): Result<ServerInfo> = withContext(Dispatchers.IO) {
         try {
             val url = buildApiUrl(provider, "")
-            Log.d(TAG, "Auth URL: ${url.take(80)}...")
+            Log.d(TAG, "Auth request to ${url.redactedForLog()}")
             lastFetchError = null
             val json = fetchJson(url)
                 ?: return@withContext Result.failure(Exception(lastFetchError ?: "Empty response from server"))
@@ -532,7 +544,7 @@ class XtreamClient(private val client: OkHttpClient) {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     lastFetchError = "Server returned HTTP ${response.code}"
-                    Log.w(TAG, "HTTP ${response.code} for $url")
+                    Log.w(TAG, "HTTP ${response.code} for ${url.redactedForLog()}")
                     return null
                 }
                 val body = response.body ?: return null
@@ -565,11 +577,11 @@ class XtreamClient(private val client: OkHttpClient) {
             }
         } catch (e: OutOfMemoryError) {
             lastFetchError = "Playlist too large to load"
-            Log.w(TAG, "OOM streaming $url")
+            Log.w(TAG, "OOM streaming ${url.redactedForLog()}")
             null
         } catch (e: Exception) {
             lastFetchError = e.message ?: e.javaClass.simpleName
-            Log.w(TAG, "Network error fetching $url: ${e.message}")
+            Log.w(TAG, "Network error fetching ${url.redactedForLog()}: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -610,7 +622,7 @@ class XtreamClient(private val client: OkHttpClient) {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     lastFetchError = "Server returned HTTP ${response.code}"
-                    Log.w(TAG, "HTTP ${response.code} for $url")
+                    Log.w(TAG, "HTTP ${response.code} for ${url.redactedForLog()}")
                     return emptyList()
                 }
                 val body = response.body ?: return emptyList()
@@ -625,11 +637,11 @@ class XtreamClient(private val client: OkHttpClient) {
             // Even streamed, the Channel list itself is proportional to the catalog -
             // fail this provider with a message instead of taking the process down.
             lastFetchError = "Playlist too large to load"
-            Log.w(TAG, "OOM streaming $url")
+            Log.w(TAG, "OOM streaming ${url.redactedForLog()}")
             emptyList()
         } catch (e: Exception) {
             lastFetchError = e.message ?: e.javaClass.simpleName
-            Log.w(TAG, "Network error fetching $url: ${e.message}")
+            Log.w(TAG, "Network error fetching ${url.redactedForLog()}: ${e.javaClass.simpleName}")
             emptyList()
         }
     }
@@ -909,7 +921,7 @@ class XtreamClient(private val client: OkHttpClient) {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     lastFetchError = "Server returned HTTP ${response.code}"
-                    Log.w(TAG, "HTTP ${response.code} for $url")
+                    Log.w(TAG, "HTTP ${response.code} for ${url.redactedForLog()}")
                     return@use null
                 }
                 val body = response.body?.string() ?: return@use null
@@ -939,7 +951,7 @@ class XtreamClient(private val client: OkHttpClient) {
             }
         } catch (e: Exception) {
             lastFetchError = e.message ?: e.javaClass.simpleName
-            Log.w(TAG, "Network error fetching $url: ${e.message}")
+            Log.w(TAG, "Network error fetching ${url.redactedForLog()}: ${e.javaClass.simpleName}")
             null
         }
     }

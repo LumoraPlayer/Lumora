@@ -2,6 +2,7 @@
 package com.lumora.ui
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Path
@@ -30,7 +31,12 @@ import kotlin.math.min
  * The hand-drawn clip is kept for software rendering (where an outline clip is not
  * guaranteed to be applied) and for [forceCanvasClip], the escape hatch for a device whose
  * renderer ignores a view's own outline clip.
+ *
+ * Extends framework ImageView on purpose: AppCompatImageView's image machinery is not used
+ * here (bitmaps arrive via setImageBitmap/setImageDrawable), and this class only overrides
+ * the clip/outline path, so there is nothing for AppCompat to gain or to break.
  */
+@SuppressLint("AppCompatCustomView")
 class RoundedImageView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

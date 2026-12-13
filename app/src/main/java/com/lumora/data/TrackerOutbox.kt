@@ -252,8 +252,17 @@ object TrackerOutbox {
         runCatching {
             val target = File(context.filesDir, FILE_NAME)
             val temp = File(target.absolutePath + ".tmp")
-            temp.writeText(encode(queued))
-            temp.renameTo(target)
+            val text = encode(queued)
+            temp.writeText(text)
+            // renameTo reports failure by returning false, not by throwing, so the old code
+            // logged nothing and left the previous queue on disk while the process believed
+            // the new action was queued - the write was simply gone after a restart. The
+            // direct write is the fallback when the rename itself is refused.
+            if (!temp.renameTo(target)) {
+                Log.w(TAG, "Rename of the tracker outbox failed; writing in place")
+                target.writeText(text)
+                temp.delete()
+            }
         }.onFailure { Log.w(TAG, "Failed to save the tracker outbox: ${it.message}") }
     }
 

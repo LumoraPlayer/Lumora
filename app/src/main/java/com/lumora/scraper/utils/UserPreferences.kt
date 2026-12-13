@@ -70,6 +70,15 @@ object UserPreferences {
      */
     private var providerCache: JSONObject = JSONObject()
 
+    /**
+     * Guards [providerCache]. `ScraperCatalog.findSources` runs up to eight sites in parallel,
+     * and every ported provider reads its base URL through this cache while providers that see
+     * a domain rotation write it - `JSONObject` itself is not thread-safe, so an unguarded
+     * `put`/`toString` here could corrupt an entry, throw while serialising, or lose a sibling
+     * provider's concurrent update.
+     */
+    private val providerCacheLock = Any()
+
     private val prefs: SharedPreferences?
         get() = prefsOrNull ?: synchronized(this) {
             prefsOrNull ?: run {
@@ -125,23 +134,32 @@ object UserPreferences {
 
     fun getProviderCache(provider: Provider, key: String): String {
         prefs ?: return ""
-        return providerCache.optJSONObject(provider.name)?.optString(key).orEmpty()
+        return synchronized(providerCacheLock) {
+            providerCache.optJSONObject(provider.name)?.optString(key).orEmpty()
+        }
     }
 
     fun setProviderCache(provider: Provider?, key: String, value: String) {
         prefs ?: return
         val providerName = provider?.name ?: currentProvider?.name ?: return
-        val inner = providerCache.optJSONObject(providerName)
-            ?: JSONObject().also { providerCache.put(providerName, it) }
-        inner.put(key, value)
-        setString(KEY_PROVIDER_CACHE, providerCache.toString())
+        // Read-modify-write and the persistence are one critical section: two providers
+        // detecting a rotation at the same moment must not each write a snapshot that drops
+        // the other's entry.
+        synchronized(providerCacheLock) {
+            val inner = providerCache.optJSONObject(providerName)
+                ?: JSONObject().also { providerCache.put(providerName, it) }
+            inner.put(key, value)
+            setString(KEY_PROVIDER_CACHE, providerCache.toString())
+        }
     }
 
     fun clearProviderCache(providerName: String) {
         prefs ?: return
-        if (providerCache.has(providerName)) {
-            providerCache.remove(providerName)
-            setString(KEY_PROVIDER_CACHE, providerCache.toString())
+        synchronized(providerCacheLock) {
+            if (providerCache.has(providerName)) {
+                providerCache.remove(providerName)
+                setString(KEY_PROVIDER_CACHE, providerCache.toString())
+            }
         }
     }
 

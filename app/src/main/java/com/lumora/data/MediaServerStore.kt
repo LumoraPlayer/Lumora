@@ -28,7 +28,9 @@ object MediaServerStore {
         val raw = prefs.getString(KEY, null) ?: return migrateLegacy(prefs)
         return try {
             val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i -> fromJson(arr.getJSONObject(i)) }
+            // Skip one malformed element rather than discarding the whole list - see the same
+            // fix in IptvProviderStore.load().
+            (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(::fromJson) }
         } catch (e: Exception) {
             // Preserved under CORRUPT_KEY, not overwritten in place - and only the first
             // time, so a later good save followed by a second failure can't bury the

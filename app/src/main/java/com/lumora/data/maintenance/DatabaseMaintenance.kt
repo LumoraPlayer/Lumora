@@ -73,13 +73,19 @@ object DatabaseMaintenance {
      */
     fun analyzeIfStale(context: Context, db: RoomDatabase, force: Boolean = false) {
         val prefs = context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-        val last = prefs.getLong(PREF_LAST_ANALYZE, 0L)
+        // Per database file, not one shared key. The worker analyses the catalogue and then
+        // the user database in the same run; a shared stamp meant the first one tripped the
+        // interval test for the second, so the user database (EPG and watch history churn)
+        // never had its statistics rebuilt. The legacy unsuffixed key is simply ignored - a
+        // one-off ANALYZE of both files is the correct first run either way.
+        val stampKey = dbFile(db)?.name?.let { "$PREF_LAST_ANALYZE:$it" } ?: PREF_LAST_ANALYZE
+        val last = prefs.getLong(stampKey, 0L)
         val now = System.currentTimeMillis()
         if (!force && now - last < ANALYZE_INTERVAL_MS) return
         runCatching {
             val sql = db.openHelper.writableDatabase
             sql.execSQL("ANALYZE")
-            prefs.edit().putLong(PREF_LAST_ANALYZE, now).apply()
+            prefs.edit().putLong(stampKey, now).apply()
             Log.i(TAG, "ANALYZE completed")
         }
     }

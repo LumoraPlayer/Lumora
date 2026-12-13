@@ -3,6 +3,7 @@ package com.lumora.data
 
 import com.lumora.data.remote.stalker.StalkerApiService
 import com.lumora.data.remote.stalker.stalkerIdentity
+import com.lumora.diagnostics.SessionLog
 import com.lumora.model.IptvProviderConfig
 import com.lumora.model.Provider
 import com.lumora.model.ProviderType
@@ -141,14 +142,20 @@ object RedditProviderHealth {
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        PluginLog.i(TAG, "playlist probe failed: HTTP ${response.code} for $url")
+                        // An Xtream/M3U playlist URL carries the account in its query string
+                        // (`?username=...&password=...`), and this goes to logcat, which other
+                        // apps can read. Same redaction the session log and crash reports use:
+                        // scheme://host:port is enough to say which server failed.
+                        PluginLog.i(TAG, "playlist probe failed: HTTP ${response.code} for ${SessionLog.redact(url)}")
                     }
                     response.isSuccessful
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                PluginLog.i(TAG, "playlist probe failed: ${e.message} for $url")
+                // The exception class, not its message: OkHttp quotes the request URL in
+                // several of its messages, which would put the credentials back in the log.
+                PluginLog.i(TAG, "playlist probe failed: ${e.javaClass.simpleName} for ${SessionLog.redact(url)}")
                 false
             }
         }

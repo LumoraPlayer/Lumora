@@ -44,7 +44,11 @@ object VodDownloader {
     fun enqueue(context: Context, channel: Channel): DownloadRecord {
         val downloadId = channel.downloadId()
         val extension = channel.url.substringAfterLast('.', "mp4").takeIf { it.length in 2..4 } ?: "mp4"
-        val filename = FILENAME_UNSAFE_REGEX.replace(channel.name, "_").take(80) + "_${downloadId}.$extension"
+        // downloadId() falls back to the URL for a channel with a blank id, so it has to be
+        // sanitised like the title: a raw "https://host/x.ts" in the destination path makes
+        // DownloadManager fail to create the file (separators, ':' and '?' are all illegal).
+        val safeId = FILENAME_UNSAFE_REGEX.replace(downloadId, "_").take(40)
+        val filename = FILENAME_UNSAFE_REGEX.replace(channel.name, "_").take(80) + "_${safeId}.$extension"
 
         val request = DownloadManager.Request(Uri.parse(channel.url))
             .setTitle(channel.name)
@@ -80,7 +84,14 @@ object VodDownloader {
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val cursor = downloadManager.query(DownloadManager.Query().setFilterById(record.downloadManagerId)) ?: return record
         cursor.use {
-            if (!it.moveToFirst()) return record.copy(status = DownloadStatus.FAILED)
+            if (!it.moveToFirst()) {
+                // The system has forgotten this download (its database was cleared, or the
+                // app was reinstalled). Persist the terminal state, otherwise the record
+                // stays QUEUED in DownloadStore and is polled again on every refresh.
+                val failed = record.copy(status = DownloadStatus.FAILED)
+                if (failed.status != record.status) DownloadStore.update(context, failed)
+                return failed
+            }
 
             val statusIdx = it.getColumnIndex(DownloadManager.COLUMN_STATUS)
             val downloadedIdx = it.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)

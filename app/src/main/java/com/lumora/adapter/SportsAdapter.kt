@@ -309,9 +309,15 @@ class SportsAdapter(
                 if (!hasFocus) return@setOnFocusChangeListener
                 itemView.post {
                     val list = itemView.parent as? RecyclerView ?: return@post
+                    // itemView.top/bottom are the row's offsets inside the list; list.top/bottom
+                    // are the list's offsets inside its parent. Comparing them (as this did)
+                    // scrolled the board up by the chrome height for every top-row focus and
+                    // never pulled a genuinely off-screen row in.
+                    val rvTop = list.paddingTop
+                    val rvBottom = list.height - list.paddingBottom
                     when {
-                        itemView.top < list.top -> list.scrollBy(0, itemView.top - list.top)
-                        itemView.bottom > list.bottom -> list.scrollBy(0, itemView.bottom - list.bottom)
+                        itemView.top < rvTop -> list.scrollBy(0, itemView.top - rvTop)
+                        itemView.bottom > rvBottom -> list.scrollBy(0, itemView.bottom - rvBottom)
                     }
                 }
             }

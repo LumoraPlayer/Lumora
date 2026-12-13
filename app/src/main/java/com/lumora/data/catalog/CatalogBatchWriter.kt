@@ -80,15 +80,15 @@ class CatalogBatchWriter(
 
     /** Discards the buffered rows. Rows already written stay: those uids were updates of
      *  existing copies, and the rows this ingest never reached are still the old ones.
-     *  A failed refresh therefore leaves a usable mixed catalogue, not an empty one. */
+     *  A failed refresh therefore leaves a usable mixed catalogue, not one with holes.
+     *
+     *  Deliberately no delete-by-token here. The token is stamped on every REPLACEd row, so
+     *  deleting by it removed not just this run's new rows but every pre-existing row the
+     *  aborted ingest had refreshed - the opposite of what the paragraph above promises, and
+     *  a real hole in a provider's catalogue after a network drop on a large panel. Rows the
+     *  next successful ingest does not see are dropped by [finish]'s deleteStaleRows. */
     fun abort() {
         buffer.clear()
-        // An interrupted import has already committed some of its batches. Without this they
-        // stay beside the old rows (different syncToken) and stack up across interruptions -
-        // the usual explanation for a catalogue that takes hundreds of MB on a panel that is
-        // not that large. The catalogue is rebuilt from the providers, so dropping the
-        // partial write is harmless.
-        runCatching { dao.deleteByTokenBlocking(providerId, mediaType.name, token) }
     }
 
     companion object {

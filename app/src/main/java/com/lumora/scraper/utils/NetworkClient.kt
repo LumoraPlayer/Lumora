@@ -52,10 +52,14 @@ object NetworkClient {
     }
 
     private val loggingInterceptor by lazy {
+        // BASIC, not HEADERS: header lines carry Authorization/Cookie values, and one credential
+        // leak in logcat is one too many. The line is still scrubbed first - BASIC includes the
+        // request URL, whose query string carries panel credentials and API keys - and
+        // SessionLog.redact keeps only scheme://host:port of any URL in it.
         HttpLoggingInterceptor { message ->
-            Log.d(TAG, "[OkHttp] $message")
+            Log.d(TAG, "[OkHttp] " + redactLogLine(message))
         }.apply {
-            level = HttpLoggingInterceptor.Level.HEADERS
+            level = HttpLoggingInterceptor.Level.BASIC
         }
     }
 
@@ -75,10 +79,16 @@ object NetworkClient {
             override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
         })
         val sslContext = SSLContext.getInstance("TLS").apply { init(null, trustAllCerts, SecureRandom()) }
+        // Accepting any certificate and then sharing the WebView cookie jar would send
+        // cf_clearance and session cookies for every scraper site to whatever certificate the
+        // connection presented. This client is only a last-resort transport for a site whose
+        // own certificate chain is broken, so it carries no cookies at all.
         buildClient(DnsResolver.doh) {
             it.sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
               .hostnameVerifier { _, _ -> true }
-        }
+        }.newBuilder()
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .build()
     }
 
     /**
@@ -94,6 +104,21 @@ object NetworkClient {
         builder.connectionPool(sharedPool).dispatcher(sharedDispatcher)
         customizer?.invoke(builder)
     }
+
+    /**
+     * Hides credentials in a debug log line: URL query/path via the app-wide redaction, plus
+     * header-style values in case a future level logs them again.
+     */
+    private fun redactLogLine(line: String): String {
+        val masked = SECRET_FIELD.replace(line) { match ->
+            match.groupValues[1] + match.groupValues[2] + "***"
+        }
+        return com.lumora.diagnostics.SessionLog.redact(masked)
+    }
+
+    private val SECRET_FIELD = Regex(
+        "(?i)(password|username|api_key|apikey|token|authorization|cookie|set-cookie)(\\s*[:=]\\s*)[^\\s,;&]+"
+    )
 
     private fun buildClient(dns: Dns, customizer: ((OkHttpClient.Builder) -> Unit)? = null): OkHttpClient {
         val builder = OkHttpClient.Builder()

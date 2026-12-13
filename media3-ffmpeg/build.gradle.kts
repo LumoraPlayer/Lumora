@@ -21,6 +21,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // Vendored Media3 source, kept byte-for-byte with upstream. Upstream does not annotate
+    // every @UnstableApi use, so this check would fail the module's lint forever; it is not
+    // our code to restyle and the app module's lint still enforces the checks that matter.
+    lint {
+        disable += "UnsafeOptInUsageError"
+    }
 }
 
 dependencies {

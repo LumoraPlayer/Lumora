@@ -28,7 +28,12 @@ object IptvProviderStore {
         if (raw == null) return migrateLegacy(prefs)
         return try {
             val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i -> fromJson(arr.getJSONObject(i)) }
+            // optJSONObject per element: one non-object entry (a null, string or number from
+            // a partial edit) used to throw out of the loop into the whole-blob catch below,
+            // which returned an empty list - "no providers configured" - and let the next
+            // upsert() save a single-entry array over every other config. A bad element is
+            // now skipped on its own; fromJson() already rejects an entry without a usable id.
+            (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(::fromJson) }
         } catch (e: Exception) {
             // Preserved under CORRUPT_KEY, not overwritten in place - and only the first
             // time, so a later good save followed by a second failure can't bury the

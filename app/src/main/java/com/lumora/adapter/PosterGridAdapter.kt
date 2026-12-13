@@ -301,6 +301,10 @@ class PosterGridAdapter(
          *  field the click path plays from has to count as content. Xtream URLs carry
          *  credentials and Stalker/plugin items resolve through a token, so a catalog
          *  refresh really can change these under a stable id. */
+        // Every field compared here is a String?, an Int/Long or a Map<String, String>
+        // (Channel declares Map equality), so equals() is implemented - lint's
+        // DiffUtilEquals heuristic cannot see through the generated data-class accessors.
+        @android.annotation.SuppressLint("DiffUtilEquals")
         override fun areContentsTheSame(old: Channel, new: Channel): Boolean =
             old.name == new.name &&
                 old.posterUrl == new.posterUrl &&

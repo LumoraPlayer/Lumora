@@ -468,12 +468,17 @@ internal fun MainActivity.selectTab(index: Int) {
     // below swaps to the spinner (applyStatus lets it through only once contentRow is
     // GONE, since the status row shares that slot).
     var transitionDone = false
+    // Cancel the previous switch's grace runnable: it is a per-call local below, so a
+    // superseded one used to fire after the newer call had already shown its pane, hiding
+    // it and putting "Loading…" up until the user changed tabs again.
+    tabLoadingGraceRunnable?.let { mainHandler.removeCallbacks(it) }
     val showDelayedLoading = Runnable {
-        if (!transitionDone && activeTab == index) {
+        if (!transitionDone && activeTab == index && binding.contentRow.visibility != View.VISIBLE) {
             binding.contentRow.visibility = View.GONE
             setStatus(getString(R.string.loading), visible = true)
         }
     }
+    tabLoadingGraceRunnable = showDelayedLoading
     mainHandler.postDelayed(showDelayedLoading, 250L)
     scope.launch {
         // A tab switch away from Live must not race the films/series derive: categories
@@ -763,6 +768,10 @@ internal fun MainActivity.setupChannelList() {
     binding.seriesContent.itemAnimator = null
     binding.filmsContent.itemAnimator = null
     binding.homeContent.itemAnimator = null
+    // The guide gets the same treatment: replaceAll() is submitList(null) + submitList(items)
+    // in one frame (remove-all/insert-all), the same shape the rail's rebuild hit, and it runs
+    // on every category switch, favourite/reminder toggle and catalogue re-render.
+    binding.liveContent.itemAnimator = null
     binding.homeContent.layoutManager = LinearLayoutManager(this)
     binding.downloadsContent.layoutManager = LinearLayoutManager(this)
     binding.downloadsContent.adapter = downloadAdapter

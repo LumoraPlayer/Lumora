@@ -8,32 +8,20 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
 import okhttp3.logging.HttpLoggingInterceptor
-import java.security.SecureRandom
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 import java.net.InetAddress
 
 object DnsResolver : Dns {
     private const val TAG = "DnsResolver"
     private val logging = HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BASIC)
 
-    private val trustAllCerts = arrayOf<TrustManager>(
-        object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {}
-            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
-        }
-    )
-    private val sslContext = SSLContext.getInstance("TLS").apply { init(null, trustAllCerts, SecureRandom()) }
-    private val trustManager = trustAllCerts[0] as X509TrustManager
-
-    private var client: OkHttpClient = OkHttpClient.Builder()
+    // The DoH endpoint is an ordinary public HTTPS service (Cloudflare/Google/Quad9), so it
+    // is verified like any other HTTPS request. It used to install a trust-all X509TrustManager
+    // and a hostnameVerifier that accepted anything: an attacker who could intercept traffic
+    // could then forge the DNS answers for *every* scraper host, which is precisely the attack
+    // DoH is meant to prevent. There is no host on this list whose certificate needs bypassing.
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .readTimeout(30, TimeUnit.SECONDS)
         .connectTimeout(30, TimeUnit.SECONDS)
-        .sslSocketFactory(sslContext.socketFactory, trustManager)
-        .hostnameVerifier { _, _ -> true }
         .addInterceptor(logging)
         .build()
 

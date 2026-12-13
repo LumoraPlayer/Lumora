@@ -121,7 +121,7 @@ class TmdbClient {
     /** [parse] for `/search/person`. Separate and internal so the result shape stays
      *  testable without the network. */
     internal fun parsePeople(body: String): List<PersonSearchResult> {
-        val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val results = parseJsonObject(body)?.optJSONArray("results") ?: return emptyList()
         val out = ArrayList<PersonSearchResult>(results.length())
         for (i in 0 until results.length()) {
             val o = results.optJSONObject(i) ?: continue
@@ -201,7 +201,7 @@ class TmdbClient {
     suspend fun trailerKey(mediaType: String, id: Int): String? = withContext(Dispatchers.IO) {
         val path = if (mediaType == "tv") "/tv/$id/videos" else "/movie/$id/videos"
         val body = fetchBody(path, "language=$languageTag") ?: return@withContext null
-        val results = JSONObject(body).optJSONArray("results") ?: return@withContext null
+        val results = parseJsonObject(body)?.optJSONArray("results") ?: return@withContext null
         val youtube = (0 until results.length()).mapNotNull { results.optJSONObject(it) }
             .filter { it.optString("site") == "YouTube" && it.optStringOrNull("key") != null }
         (youtube.firstOrNull { it.optString("type") == "Trailer" && it.optBoolean("official") }
@@ -309,7 +309,7 @@ class TmdbClient {
         val parsed = withContext(Dispatchers.IO) {
             val path = if (isSeries) "/tv/$tmdbId/external_ids" else "/movie/$tmdbId/external_ids"
             val body = fetchBody(path, "") ?: return@withContext null
-            JSONObject(body).optStringOrNull("imdb_id")
+            parseJsonObject(body)?.optStringOrNull("imdb_id")
         }
         imdbCache[cacheKey] = BoxedImdb(parsed)
         return parsed
@@ -317,7 +317,7 @@ class TmdbClient {
 
     /** Seasons of a TV show (season 0 / specials dropped), for the episode picker. */
     suspend fun tvSeasons(tvId: Int): List<TvSeason> = withContext(Dispatchers.IO) {        val body = fetchBody("/tv/$tvId", "language=$languageTag") ?: return@withContext emptyList()
-        val arr = JSONObject(body).optJSONArray("seasons") ?: return@withContext emptyList()
+        val arr = parseJsonObject(body)?.optJSONArray("seasons") ?: return@withContext emptyList()
         val out = ArrayList<TvSeason>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -343,7 +343,7 @@ class TmdbClient {
         val parsed = withContext(Dispatchers.IO) {
             val body = fetchBody("/tv/$tvId/season/$seasonNumber", "language=$languageTag")
                 ?: return@withContext emptyMap<Int, TvEpisode>()
-            val arr = JSONObject(body).optJSONArray("episodes") ?: return@withContext emptyMap()
+            val arr = parseJsonObject(body)?.optJSONArray("episodes") ?: return@withContext emptyMap()
             val out = LinkedHashMap<Int, TvEpisode>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -380,7 +380,7 @@ class TmdbClient {
         val parsed = withContext(Dispatchers.IO) {
             val body = fetchBody("/$mediaType/$id", "language=$languageTag&append_to_response=credits")
                 ?: return@withContext null
-            val o = JSONObject(body)
+            val o = parseJsonObject(body) ?: return@withContext null
             val genres = o.optJSONArray("genres")?.let { arr ->
                 (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optStringOrNull("name") }
             }.orEmpty()
@@ -452,7 +452,9 @@ class TmdbClient {
     /** Parses a person's full combined filmography; the UI pages it rather than truncating
      *  old credits here. Internal so ordering/deduplication can be tested without the network. */
     internal fun parsePersonDetails(body: String): PersonDetails {
-        val o = JSONObject(body)
+        val o = parseJsonObject(body)
+            ?: return PersonDetails(name = "", biography = null, profileUrl = null,
+                birthday = null, deathday = null, placeOfBirth = null, credits = emptyList())
         // One entry per title: the same show is listed once per role it carries the
         // person in as often as not ("Himself", a character, ...), which on screen read
         // as duplicate tiles. First (most promoted) role wins.
@@ -500,6 +502,17 @@ class TmdbClient {
             credits = ordered
         )
     }
+
+    /**
+     * Parses a response body as a JSON object, null when it is not one.
+     *
+     * `fetchBody` returns the body of any successful response, and a captive portal, a
+     * proxy block page or a truncated reply is a 200 with HTML in it. `JSONObject(body)`
+     * throws on that, and several of these calls run in a `scope.launch` with no exception
+     * handler - an uncaught throw there takes the whole app down. Every parse is total now.
+     */
+    private fun parseJsonObject(body: String): JSONObject? =
+        runCatching { JSONObject(body) }.getOrNull()
 
     /** [fetchBody], parsed. */
     private suspend fun get(path: String, params: String): List<Channel> =
@@ -565,7 +578,7 @@ class TmdbClient {
      *  mapped channel - the discover chips re-rank their pool locally (see
      *  [rankDiscoverCandidates]) and `Channel` has no room for a vote count. */
     private fun parseRows(body: String, forcedType: String? = null): List<DiscoverCandidate> {
-        val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val results = parseJsonObject(body)?.optJSONArray("results") ?: return emptyList()
         val out = ArrayList<DiscoverCandidate>(results.length())
         // Today, as an ISO date: lexicographic comparison is date order for this format.
         val today = isoDateYearsAgo(0)

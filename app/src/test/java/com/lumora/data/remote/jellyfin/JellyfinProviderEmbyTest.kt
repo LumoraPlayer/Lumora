@@ -37,7 +37,7 @@ class JellyfinProviderEmbyTest {
             assertTrue(authorization.startsWith("Emby Client=\"Lumora\""))
             assertEquals(authorization, request.getHeader("X-Emby-Authorization"))
             assertTrue(request.body.readUtf8().contains("\"Username\":\"sam\""))
-            assertTrue(JellyfinSession.isEmby)
+            assertTrue(JellyfinSession.credentialFor(java.net.URI(web.url("/").toString()).host)?.emby == true)
         } finally {
             web.shutdown()
         }
