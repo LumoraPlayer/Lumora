@@ -12,6 +12,8 @@ import com.lumora.model.CategoryFilter
 import com.lumora.model.Channel
 import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
+import com.lumora.util.UkSkyChannels
+import com.lumora.util.UK_BUCKET_ID
 import com.lumora.util.isAdultCategory
 import com.lumora.util.groupLiveQualityVersions
 import com.lumora.util.withoutBackupOnlyGroups
@@ -402,7 +404,7 @@ internal fun MainActivity.renderLivePartial() {
             val favoriteIds = if (isFavourites) FavoritesStore.getFavoriteChannelIds(this@renderLivePartial) else emptySet()
             val brandIds = selectedBrandChannelIds
             val matchIds = selectedCategoryIds
-            val filtered = withContext(Dispatchers.Default) {
+            val filteredUnordered = withContext(Dispatchers.Default) {
                 when {
                     isRecent -> recentLiveChannels(source)
                     isFavourites -> source.filter { it.id in favoriteIds }
@@ -413,6 +415,12 @@ internal fun MainActivity.renderLivePartial() {
                     matchIds == null -> source
                     else -> source.filter { it.filterKey() in matchIds }
                 }
+            }
+            // UK bucket ordering mirrors applyCategoryFilter - see there.
+            val filtered = if (selectedRowId == UK_BUCKET_ID) {
+                filteredUnordered.sortedBy { UkSkyChannels.indexOf(it.name) }
+            } else {
+                filteredUnordered
             }
             // A category-grid filter whose matchIds now match no item (a partial merge
             // that hasn't covered the selected category yet) would leave an empty pane -

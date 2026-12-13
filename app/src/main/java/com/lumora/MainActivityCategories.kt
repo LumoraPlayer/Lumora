@@ -29,6 +29,8 @@ import com.lumora.model.ContentShelf
 import com.lumora.model.MediaType
 import com.lumora.anime.AnimeCatalogClient
 import com.lumora.parser.XtreamClient
+import com.lumora.util.UkSkyChannels
+import com.lumora.util.UK_BUCKET_ID
 import com.lumora.util.deriveBrandCategories
 import com.lumora.util.groupCategories
 import com.lumora.util.normalizeLiveChannelKey
@@ -1393,7 +1395,31 @@ internal fun MainActivity.buildCategoryRows(
                     }
                 } else allUnits
             } else allUnits
-            rows to enhancedUnits
+            // The UK bucket: unlike the keyword buckets above it is matched channel by
+            // channel against the Sky lineup (see UkSkyChannels), because a
+            // panel's UK channels sit in provider categories with every other name
+            // imaginable - the membership test is the Freeview list itself, and the
+            // guide orders the category by it (see applyCategoryFilter).
+            val ukRows = if (tab == 0) {
+                val ukIds = list.filter { UkSkyChannels.matches(it.name) }.map { it.id }.toSet()
+                if (ukIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        CategoryFilter(
+                            id = UK_BUCKET_ID,
+                            name = "UK",
+                            count = ukIds.size,
+                            pinned = pinned.contains(UK_BUCKET_ID),
+                            channelIds = ukIds,
+                            isDynamic = true,
+                        )
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            (ukRows + rows) to enhancedUnits
         } else {
             emptyList<CategoryFilter>() to allUnits
         }
@@ -1907,7 +1933,7 @@ internal suspend fun MainActivity.applyCategoryFilter(
             val isRecent = selectedRowId == RECENT_CATEGORY_ID
             val favoriteIds = if (isFavourites) FavoritesStore.getFavoriteChannelIds(this) else emptySet()
             val brandIds = selectedBrandChannelIds
-            val filtered = withContext(Dispatchers.Default) {
+            val filteredUnordered = withContext(Dispatchers.Default) {
                 when {
                     // Store-backed like Favourites: re-read on every open so the row follows
                     // playback, and adult channels are always dropped (see recentLiveChannels).
@@ -1926,6 +1952,14 @@ internal suspend fun MainActivity.applyCategoryFilter(
                     matchIds == null -> source
                     else -> source.filter { it.filterKey() in matchIds }
                 }
+            }
+            // The UK bucket presents its channels in Sky EPG order, not provider
+            // order - the whole point of the row. Stable sort: variants of one entry
+            // keep their guide order among themselves.
+            val filtered = if (selectedRowId == UK_BUCKET_ID) {
+                filteredUnordered.sortedBy { UkSkyChannels.indexOf(it.name) }
+            } else {
+                filteredUnordered
             }
             // A newer category switch started while this filter ran - its result is the
             // one the user is waiting for, so drop ours rather than overwrite it.
@@ -2733,8 +2767,11 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *     cluster under their brand instead of forming their own row.
  *  7: quality tiers merge before clustering, cluster children feed the genre buckets, a
  *     bucket over one category promotes it instead of wrapping it, and the thin tail
- *     folds into one "Other" row. */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 14
+ *     folds into one "Other" row.
+ *  15: Live TV gains the UK bucket - Sky-name-matched channels in Sky EPG order.
+ *  16: UK bucket source switches from the Freeview list to the Sky EPG list
+ *     (tvguide.co.uk/sky). */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 16
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */
