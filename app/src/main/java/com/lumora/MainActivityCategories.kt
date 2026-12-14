@@ -37,6 +37,7 @@ import com.lumora.util.normalizeLiveChannelKey
 import com.lumora.util.groupSeriesFilmCategories
 import com.lumora.util.CategoryGroup
 import com.lumora.util.cleanCategoryChildLabel
+import com.lumora.util.cleanLiveCategoryLabel
 import com.lumora.util.cleanVodCategoryLabel
 import com.lumora.util.isAdultCategory
 import kotlinx.coroutines.*
@@ -1078,11 +1079,12 @@ internal fun MainActivity.buildCategoryRows(
             val key = ch.filterKey() ?: continue
             if (key in hiddenIds) continue
             val rawLabel = ch.categoryName?.takeIf { it.isNotBlank() } ?: ch.group?.takeIf { it.isNotBlank() } ?: key
-            // Films/Series only: strip leading provider decoration ("VOD | ", "EN - ",
+            // Films/Series: strip leading provider decoration ("VOD | ", "EN - ",
             // "4K-D+ - ") so noisy panels get a clean, consistent sidebar and more categories
-            // fall into the genre buckets. Live keeps its raw names - its leading country tags
-            // ("UK|", "US:") are the grouping people actually want there.
-            val label = if (tab != 0) cleanVodCategoryLabel(rawLabel) else rawLabel
+            // fall into the genre buckets. Live: trailing quality noise ("· SD VIP",
+            // "RAW") comes off instead - its leading country tags ("UK|", "US:") are
+            // the grouping people actually want there.
+            val label = if (tab != 0) cleanVodCategoryLabel(rawLabel) else cleanLiveCategoryLabel(rawLabel)
             names.putIfAbsent(key, label)
             counts[key] = (counts[key] ?: 0) + 1
         }
@@ -1206,6 +1208,13 @@ internal fun MainActivity.buildCategoryRows(
         // Categories promoted into a bucket row of their own (see below) - held out of the
         // cascade so they aren't listed twice.
         val promotedToBucket = mutableSetOf<String>()
+        // Every unit a bucket absorbed, by row id - held out of the provider cascade
+        // below for the same reason: the bucket (and its child rows) already offers
+        // exactly those channels, and listing the provider category again further
+        // down ("Sport (50)" under Sports and again among the provider rows) is the
+        // duplication the rail doesn't need. Pinned units are never bucketed, so a
+        // pin keeps its own row either way.
+        val bucketedUnitIds = mutableSetOf<String>()
         val (bucketRows, allUnitsEnhanced) = if (!useClassicLayout && categorize) {
             fun bucketFor(name: String): String? {
                 // Adult first: a category mixing the two ("Adult Movies") must land in Adult,
@@ -1264,7 +1273,10 @@ internal fun MainActivity.buildCategoryRows(
                     }
                     return@forEach
                 }
-                bucketFor(unit.first.name)?.let { bucketed.getOrPut(it) { mutableListOf() }.add(unit) }
+                bucketFor(unit.first.name)?.let { bucket ->
+                    bucketed.getOrPut(bucket) { mutableListOf() }.add(unit)
+                    unit.first.id?.let { bucketedUnitIds += it }
+                }
             }
             // Index channels by filterKey once, then resolve every bucket member's channel
             // ids by lookup: the previous per-unit `list.filter` rescan was O(bucketed
@@ -1451,10 +1463,13 @@ internal fun MainActivity.buildCategoryRows(
         // leaves, alphabetical within each cluster - sorted here, at the unit level,
         // so an expanded parent's own children stay adjacent to it (sorting the already-
         // flattened rows would scatter them back in with unrelated leaves by name).
-        // Channels in dynamic buckets should also appear in their original provider
-        // categories below the buckets - don't filter out bucketed units here, except the
-        // ones a bucket promoted into a row of their own.
-        val leftoverUnits = allUnitsEnhanced.filterNot { it.first.id in promotedToBucket }
+        // Units a bucket absorbed are NOT repeated here: the bucket's child rows offer
+        // the same provider slices (its channelIds union is the bucket row's own), so
+        // listing the provider category again below showed one destination twice.
+        // Promoted units were already held out on the same terms.
+        val leftoverUnits = allUnitsEnhanced.filterNot {
+            it.first.id in promotedToBucket || it.first.id in bucketedUnitIds
+        }
         // Series/Films: clustered service categories go above the genre buckets -
         // they're the rows people go looking for by name - and the provider's own
         // categories below both. Splitting them out here rather than
@@ -2834,8 +2849,10 @@ internal fun MainActivity.formatTime(ms: Long): String {
  *  22: lineup subsequence matches must have only generic tokens outside the matched
  *     window (ITV BE no longer files under ITV).
  *  23: Live gains Kids/Documentary buckets, bucket counts are distinct channels, and
- *     Live's sub-threshold provider tail folds into "Other" like Films/Series. */
-private const val CATEGORY_ROWS_LOGIC_VERSION = 23
+ *     Live's sub-threshold provider tail folds into "Other" like Films/Series.
+ *  24: Live provider labels drop trailing quality tokens, and categories a bucket
+ *     absorbed are no longer repeated in the provider cascade below the buckets. */
+private const val CATEGORY_ROWS_LOGIC_VERSION = 24
 
 /** Films/Series rail: a category with fewer titles than this sorts below the full ones.
  *  Counts are per-row, so a merged/clustered parent is judged on its members' total. */

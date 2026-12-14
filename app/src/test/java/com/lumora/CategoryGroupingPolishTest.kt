@@ -7,6 +7,7 @@ import com.lumora.data.local.entity.CatalogChannelEntity
 import com.lumora.model.Channel
 import com.lumora.model.MediaType
 import com.lumora.util.cleanCategoryChildLabel
+import com.lumora.util.cleanLiveCategoryLabel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -81,6 +82,26 @@ class CategoryGroupingPolishTest {
     fun `child labels keep ordinary names and all-token names intact`() {
         assertEquals("NETFLIX ACTION", cleanCategoryChildLabel("NETFLIX ACTION"))
         assertEquals("4K", cleanCategoryChildLabel("4K"))
+    }
+
+    @Test
+    fun `live labels drop trailing quality tokens and their separator`() {
+        // Real provider shapes from a Live rail: the quality segment after "·", a
+        // trailing codec chain, and a bare quality suffix all come off; the country
+        // prefix and the category itself stay.
+        assertEquals("UK| TNT SPORT", cleanLiveCategoryLabel("UK| TNT SPORT · SD VIP"))
+        assertEquals("UK| SPORT", cleanLiveCategoryLabel("UK| SPORT RAW VIP DOLBY AUDIO"))
+        assertEquals("UK| BBC IPLAYER", cleanLiveCategoryLabel("UK| BBC IPLAYER RAW"))
+        assertEquals("UK| CINE PRO", cleanLiveCategoryLabel("UK| CINE PRO 4K"))
+        assertEquals("UK| 24/7", cleanLiveCategoryLabel("UK| 24/7 HD RAW"))
+    }
+
+    @Test
+    fun `live labels keep ordinary names and all-token names intact`() {
+        assertEquals("General", cleanLiveCategoryLabel("General"))
+        // PPV is content, not a quality token; only the RAW segment comes off.
+        assertEquals("UK| SKY SPORT+ PPV", cleanLiveCategoryLabel("UK| SKY SPORT+ PPV · RAW"))
+        assertEquals("4K", cleanLiveCategoryLabel("4K"))
     }
 
     @Test

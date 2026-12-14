@@ -681,7 +681,7 @@ fun cleanVodCategoryLabel(raw: String): String = vodCategoryLabelMemo.memoize(ra
  *  [cleanCategoryChildLabel]). Hyphen compounds count when every part does. */
 private val CATEGORY_QUALITY_TOKENS = setOf(
     "4k", "uhd", "fhd", "hd", "sd", "hdr", "sdr", "hevc", "h265", "h264", "av1",
-    "dolby", "vision", "atmos", "imax", "3840p", "2160p", "1080p", "720p", "480p", "360p",
+    "dolby", "vision", "atmos", "audio", "imax", "3840p", "2160p", "1080p", "720p", "480p", "360p",
     "bluray", "web", "web-dl", "webdl", "raw", "vip"
 )
 
@@ -704,6 +704,28 @@ fun cleanCategoryChildLabel(raw: String): String {
     }
     val base = words.joinToString(" ")
     return if (suffix.isEmpty() || base.isBlank()) raw else "$base · ${suffix.joinToString(" ")}"
+}
+
+/**
+ * Label for a Live provider category row: trailing quality/codec tokens - and a
+ * separator left behind by them - are dropped outright, so "UK| TNT SPORT · SD VIP"
+ * reads "UK| TNT SPORT" and "UK| BBC IPLAYER RAW" reads "UK| BBC IPLAYER". Unlike
+ * [cleanCategoryChildLabel] nothing is kept as a suffix: a top-level row stands for
+ * the whole category (its quality tiers are merged by [groupCategories]), so the
+ * tier tags are pure noise there. Leading country tags stay - on a multi-country
+ * panel they are what tells two same-named categories apart. Never empties the name.
+ */
+fun cleanLiveCategoryLabel(raw: String): String {
+    var words = deSuperscript(raw).split(WHITESPACE_REGEX).filter { it.isNotBlank() }
+    while (words.size > 1) {
+        val last = words.last()
+        val parts = last.lowercase().trimEnd('+', '-').split('-').filter { it.isNotBlank() }
+        val isQuality = parts.isNotEmpty() && parts.all { it in CATEGORY_QUALITY_TOKENS }
+        val isSeparator = last.all { it == '·' || it == '|' || it == '-' || it == '–' }
+        if (!isQuality && !isSeparator) break
+        words = words.dropLast(1)
+    }
+    return words.joinToString(" ").ifBlank { raw.trim() }
 }
 
 // ── Locality (region) detection for Live TV ──────────────────────────────────

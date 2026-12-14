@@ -66,11 +66,53 @@ private val epgShiftSecondsCache = java.util.concurrent.ConcurrentHashMap<String
 /**
  * Placeholder programme titles some panels/XMLTV sources emit hourly where they have no
  * real schedule ("TimeShift 20", "Timeshift"). Every slot looks occupied by a
- * non-programme, which reads as a broken guide - treat them as no guide so the row
- * falls back to the neutral filler. Shared with the cached-row merge in
- * MainActivityEpg, which applies the same test to XMLTV-sourced rows.
+ * non-programme, which reads as a broken guide - the Xtream fetchers drop them so the
+ * row falls back to the neutral filler, and the cached-row merge in MainActivityEpg
+ * applies the same test to cached/XMLTV-sourced rows. The clock-shift measurement is
+ * the one consumer that must still see them: a placeholder's timestamps are the
+ * panel's current programme as far as its clock is concerned (see
+ * [estimateEpgShiftSeconds]).
  */
 internal val PLACEHOLDER_EPG_TITLE = Regex("(?i)^timeshift([:\\s]*\\d{1,2}(:\\d{2})?)?\\.?$")
+
+/** Result of a clock-shift estimate: the shift to apply to this fetch, and whether it is
+ *  trusted enough to cache for the whole provider (see [estimateEpgShiftSeconds]). */
+internal data class EpgShiftEstimate(val shiftSeconds: Long, val trusted: Boolean)
+
+/**
+ * Estimates a panel's EPG clock shift from the window of one listing the panel believes
+ * is on air. The true shift S (the amount subtracted from every timestamp) lies in
+ * [start-now, stop-now]: the corrected window must contain the device clock. Real zone
+ * offsets are whole hours almost everywhere (half/quarter hours exist), so pick the
+ * coarsest grid that lands in the interval, smallest absolute value first.
+ *
+ * [trusted] is true only when the window admits exactly one candidate at that grid. A
+ * long programme admits several (a 6h listing starting 51 minutes from now admits
+ * +1h..+6h), and which of them is the panel's offset cannot be told from this listing
+ * alone - the smallest-|S| pick is then a provisional guess for this fetch, never a
+ * cached answer for the provider. Measuring from a listing that is *not* the panel's
+ * current one is worse: filtering the hourly TimeShift placeholders out before
+ * measuring leaves the next real listing, which can start hours from now, and the
+ * window then confidently estimates a shift hours away from the panel's - the caller
+ * must measure from the raw first listing, placeholders included.
+ */
+internal fun estimateEpgShiftSeconds(firstStart: Long, firstStop: Long, nowSeconds: Long): EpgShiftEstimate {
+    if (firstStop <= firstStart) return EpgShiftEstimate(0L, trusted = false)
+    val lo = maxOf(firstStart - nowSeconds, -14 * 3600L)
+    val hi = minOf(firstStop - nowSeconds, 14 * 3600L)
+    for (step in listOf(3600L, 1800L, 900L)) {
+        val firstMultiple = ceilDiv(lo, step) * step
+        val candidates = generateSequence(firstMultiple) { it + step }
+            .takeWhile { it <= hi }.toList()
+        if (candidates.isEmpty()) continue
+        val shift = candidates.minByOrNull { kotlin.math.abs(it) } ?: 0L
+        return EpgShiftEstimate(shift, trusted = candidates.size == 1)
+    }
+    return EpgShiftEstimate(0L, trusted = false)
+}
+
+private fun ceilDiv(value: Long, step: Long): Long =
+    if (value >= 0) (value + step - 1) / step else value / step
 
 /** Per-provider EPG text encoding, keyed by server URL: true when the panel base64-encodes
  *  the guide's titles and descriptions. Same lifetime and the same reasoning as the clock
@@ -222,11 +264,17 @@ class XtreamClient(private val client: OkHttpClient) {
             val url = buildApiUrl(provider, "action=get_short_epg&stream_id=$streamId&limit=$limit")
             val json = fetchJson(url) ?: return@withContext null
             val arr = json.optJSONArray("epg_listings") ?: return@withContext emptyList()
-            val listings = parseEpgListings(arr, provider.serverUrl)
+            // Measure the shift from the RAW listings, placeholders included (see
+            // epgEpochShiftSeconds), and only then drop the placeholder titles: a
+            // "TimeShift" placeholder is still the panel's current programme as far
+            // as its clock is concerned, and filtering it out first leaves the
+            // measurement to the next real listing, hours from now.
+            val rawListings = parseEpgListings(arr, provider.serverUrl)
             // Some panels store their local wall-clock as the UTC epoch, so their listings
             // read hours in the future on a UTC-reckoning device. Shift them so the guide
             // lines up with the device clock. Computed once per provider and cached.
-            val shift = epgEpochShiftSeconds(provider.serverUrl, listings, cacheable = true)
+            val shift = epgEpochShiftSeconds(provider.serverUrl, rawListings, cacheable = true)
+            val listings = rawListings.filterNot { PLACEHOLDER_EPG_TITLE.matches(it.title.trim()) }
             if (shift == 0L) listings
             else listings.map { it.copy(startTimestamp = it.startTimestamp - shift, stopTimestamp = it.stopTimestamp - shift) }
         }
@@ -250,6 +298,7 @@ class XtreamClient(private val client: OkHttpClient) {
                 ?: return@withContext emptyList()
             val listings = parseEpgListings(arr, provider.serverUrl)
                 .filter { it.startTimestamp > 0L && it.stopTimestamp > it.startTimestamp }
+                .filterNot { PLACEHOLDER_EPG_TITLE.matches(it.title.trim()) }
                 .sortedBy { it.startTimestamp }
             val shift = epgEpochShiftSeconds(provider.serverUrl, listings, cacheable = false)
             if (shift == 0L) listings
@@ -289,6 +338,15 @@ class XtreamClient(private val client: OkHttpClient) {
      * whatever this cached and never writes it - hence [cacheable] - because a table's first
      * entry is days old on every panel and would measure as a large negative gap, i.e. "no
      * shift", and that wrong answer would then be cached for the whole provider.
+     *
+     * [listings] must be the raw short-EPG listings, TimeShift placeholders included: a
+     * placeholder is the panel's current programme on channels with no real schedule,
+     * and measuring from the first *real* listing instead measures from a programme
+     * that can start hours from now - on a placeholder-serving panel that produced a
+     * whole guide shifted by hours (Channel 4 showing a morning sitcom at lunchtime).
+     * An ambiguous estimate (several candidate offsets in the window, see
+     * [estimateEpgShiftSeconds]) is returned for this fetch only and never cached, so
+     * the next channel's short EPG gets to measure with a shorter window.
      */
     private fun epgEpochShiftSeconds(
         serverUrl: String?,
@@ -301,38 +359,17 @@ class XtreamClient(private val client: OkHttpClient) {
         val first = listings.minByOrNull { it.startTimestamp } ?: return 0L
         if (first.stopTimestamp <= first.startTimestamp) return 0L
         val now = System.currentTimeMillis() / 1000
-        // The panel believes its first listing is on air now, so the true shift S (the
-        // amount subtracted from every timestamp) lies in [start-now, stop-now]: the
-        // corrected window must contain the device clock. Real zone offsets are whole
-        // hours almost everywhere (half/quarter hours exist), so pick the coarsest
-        // grid that lands in the interval, smallest absolute value first - a
-        // spec-compliant panel (0 in interval) measures 0, a panel writing its local
-        // wall clock as UTC measures its zone offset *whatever the programme's age*,
-        // in either direction. The previous gap>1h threshold missed exactly the
-        // common case: a +1h-shifted panel whose current programme started minutes
-        // ago reads a gap under an hour and measured as "no shift", leaving the
-        // guide an hour out. Ambiguous only for very long programmes, where the
-        // smallest-|S| preference keeps the spec-compliant answer.
-        val lo = maxOf(first.startTimestamp - now, -14 * 3600L)
-        val hi = minOf(first.stopTimestamp - now, 14 * 3600L)
-        val shift = listOf(3600L, 1800L, 900L)
-            .firstNotNullOfOrNull { step ->
-                val firstMultiple = ceilDiv(lo, step) * step
-                val candidates = generateSequence(firstMultiple) { it + step }
-                    .takeWhile { it <= hi }.toList()
-                candidates.minByOrNull { kotlin.math.abs(it) }
-            } ?: 0L
-        epgShiftSecondsCache[serverUrl] = shift
+        val estimate = estimateEpgShiftSeconds(first.startTimestamp, first.stopTimestamp, now)
+        if (estimate.trusted) {
+            epgShiftSecondsCache[serverUrl] = estimate.shiftSeconds
+        }
         android.util.Log.i(
             "LumoraPerf",
-            "epgShift: server=$serverUrl shift=$shift window=[$lo,$hi] first=${first.startTimestamp}..${first.stopTimestamp} now=$now",
+            "epgShift: server=$serverUrl shift=${estimate.shiftSeconds} trusted=${estimate.trusted} " +
+                "first=${first.startTimestamp}..${first.stopTimestamp} now=$now",
         )
-        return shift
+        return estimate.shiftSeconds
     }
-
-
-    private fun ceilDiv(value: Long, step: Long): Long =
-        if (value >= 0) (value + step - 1) / step else value / step
 
     /**
      * The listings in an `epg_listings` array, with the panel's own text conventions undone.
@@ -340,6 +377,10 @@ class XtreamClient(private val client: OkHttpClient) {
      * The text encoding is a per-provider property, not a per-value one (see
      * [epgTextIsEncoded]), so it is decided once for the whole batch and applied to every
      * title and description in it.
+     *
+     * Placeholder ("TimeShift") listings are kept: the clock-shift measurement reads
+     * the first listing's window before the fetchers drop the placeholders for display
+     * (see [epgEpochShiftSeconds]).
      */
     private fun parseEpgListings(arr: JSONArray, serverUrl: String?): List<EpgProgram> {
         val raw = (0 until arr.length()).mapNotNull { i ->
@@ -356,7 +397,6 @@ class XtreamClient(private val client: OkHttpClient) {
         )
         return raw.mapNotNull { listing ->
             val title = decodeEpgText(listing.title, encoded) ?: return@mapNotNull null
-            if (PLACEHOLDER_EPG_TITLE.matches(title.trim())) return@mapNotNull null
             EpgProgram(
                 title = title,
                 startTimestamp = listing.start,

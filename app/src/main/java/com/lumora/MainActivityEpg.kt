@@ -478,11 +478,13 @@ internal fun MainActivity.pruneStoredEpg() {
             // +1h panel shift as zero) and the disk cache would keep serving them for
             // hours. Dropping the Xtream source copy + its no-guide markers makes the
             // next display refetch through the corrected estimator; XMLTV rows (explicit
-            // offsets, parsed correctly) are a different source and stay.
-            if (!prefs.getBoolean(PREF_EPG_XTREAM_SHIFT_V2, false)) {
+            // offsets, parsed correctly) are a different source and stay. Re-armed at
+            // v4 for rows whose shift was measured from the first post-filter listing
+            // (see XtreamClient.epgEpochShiftSeconds) - those can be hours out.
+            if (!prefs.getBoolean(PREF_EPG_XTREAM_SHIFT_V3, false)) {
                 dao.deleteForSource(EPG_SOURCE_XTREAM)
                 dao.deleteGuideStateForSource(EPG_SOURCE_XTREAM)
-                prefs.edit().putBoolean(PREF_EPG_XTREAM_SHIFT_V2, true).apply()
+                prefs.edit().putBoolean(PREF_EPG_XTREAM_SHIFT_V3, true).apply()
             }
             val dropped = dao.pruneEndedBefore(System.currentTimeMillis() / 1000 - EPG_PRUNE_GRACE_SECONDS)
             // No-guide markers are tiny, but they are still per-channel state: drop ones
@@ -1135,8 +1137,10 @@ internal fun MainActivity.updatePreviewProgramInfo(channel: Channel) {
     val programs = channel.id.takeIf { it.isNotBlank() }?.let { EpgListCache.peek(it) }
     val nowSeconds = System.currentTimeMillis() / 1000
     val current = programs?.firstOrNull { nowSeconds in it.startTimestamp until it.stopTimestamp }
+    // >=, not >: on a contiguous schedule the immediate successor starts exactly at
+    // the current programme's stop, and > skipped past it to the one after.
     val next = programs
-        ?.filter { it.startTimestamp > (current?.stopTimestamp ?: nowSeconds) }
+        ?.filter { it.startTimestamp >= (current?.stopTimestamp ?: nowSeconds) }
         ?.minByOrNull { it.startTimestamp }
 
     if (current == null) {

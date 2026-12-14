@@ -464,6 +464,14 @@ internal fun MainActivity.selectTab(index: Int) {
     } else {
         releaseLivePreview()
     }
+    // Re-evaluate the status row now that the pane swap above is done synchronously:
+    // contentRow owns the slot from here, so a still-wanted "Loading..." must give it
+    // up immediately (see applyStatus). Without this the startup spinner stayed up
+    // alongside the incoming pane - both are weight=1 siblings, so the pane got the
+    // bottom half of the screen (preview band mid-screen) until the async build
+    // below landed the setStatus("", false) at its tail. selectHome/selectDiscover/
+    // selectDownloads all call this at the end of their synchronous swap.
+    applyStatus()
 
     updateTabStyles(listOf(binding.tabLive, binding.tabSeries, binding.tabFilms)[index])
     // Every flag the Catch Up chip's gate reads (activeTab/showingHome/showingDiscover/
@@ -565,9 +573,11 @@ internal fun MainActivity.selectTab(index: Int) {
         // rather than re-running the expensive derive.
         if (index == 1) refreshSeriesShelvesIfShowing()
         if (index == 2) refreshFilmShelvesIfShowing()
-        // Pre-expand the Sports bucket so its children are visible when the user
-        // scrolls down to it, regardless of what's selected at the top.
-        if (index == 0) expandedGroupKeys.add("${DYNAMIC_BUCKET_ID_PREFIX}Sports")
+        // Buckets start collapsed: pre-expanding Sports dumped its provider
+        // sub-rows over the top of the rail on every Live open, pushing News/
+        // Music/Cinema/Kids/Documentary a screen down before they were reached.
+        // Expanding one is a single toggle (see onCategoryClick), and the bucket
+        // row itself already selects the bucket's union.
         val categories = buildCategoriesForActiveTab()
         if (index != 0 && selectedShelfItems == null && selectedRowId != null) {
             // Refresh the stored filter against the rows built for this catalogue. A saved
