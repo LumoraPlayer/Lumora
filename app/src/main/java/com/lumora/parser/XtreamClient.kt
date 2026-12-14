@@ -117,8 +117,16 @@ private fun ceilDiv(value: Long, step: Long): Long =
 /** Per-provider EPG text encoding, keyed by server URL: true when the panel base64-encodes
  *  the guide's titles and descriptions. Same lifetime and the same reasoning as the clock
  *  shift above - it is a property of the panel, measured once and reused, not a property of
- *  each title (see [EpgTextEncoding]). */
+ *  each title (see [EpgTextEncoding]).
+ *
+ *  The decided cache is fed by [epgTextEvidenceCache]: evidence accumulates across
+ *  responses until [EpgTextEncoding.DECISION_MIN_SAMPLES] titles have been seen, and only
+ *  then is a habit latched here. Latching from the first ≥3-title response let one unlucky
+ *  short EPG (a sports channel's acronyms and scores) brand an encoding panel as plain for
+ *  the whole process, leaving its guide in raw base64 until restart. */
 private val epgTextEncodedCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+private val epgTextEvidenceCache =
+    java.util.concurrent.ConcurrentHashMap<String, EpgTextEncoding.PanelEvidence>()
 
 class XtreamClient(private val client: OkHttpClient) {
 
@@ -416,26 +424,35 @@ class XtreamClient(private val client: OkHttpClient) {
      *
      * So the question is asked of the panel, not of the value: a panel that encodes encodes
      * everything it sends, and one that does not encodes nothing. Decided once per provider
-     * from a batch of titles - the panel encodes when most of them are base64-shaped and
+     * from accumulated titles - the panel encodes when most of them are base64-shaped and
      * decode to clean text. A plain-text panel's titles carry spaces and punctuation, which
      * are not in the base64 alphabet at all, so they fail that test; an encoding panel's
      * are base64 by construction.
      */
     /**
-     * The panel's encoding habit: true/false once decided (and cached), null while a
-     * batch this small cannot decide it - callers then fall back to the strong
-     * per-value decode in [EpgTextEncoding.decodeStrong] instead of showing raw
-     * base64 from short-EPG responses, which are all under the sample minimum.
+     * The panel's encoding habit: true/false once decided (and cached), null while the
+     * accumulated titles are still too few to decide it - callers then fall back to the
+     * strong per-value decode in [EpgTextEncoding.decodeStrong] instead of showing raw
+     * base64 from short-EPG responses, which are all under the decision minimum on
+     * their own. Evidence accumulates across responses (see [epgTextEvidenceCache]) so
+     * no single small batch can latch the wrong habit for the process.
      */
     private fun epgTextIsEncoded(serverUrl: String?, rawTitles: List<String>): Boolean? {
         if (serverUrl == null) return null
         epgTextEncodedCache[serverUrl]?.let { return it }
         val samples = rawTitles.filter { it.isNotBlank() }
-        // Too few titles to tell a panel's habit from a coincidence.
-        if (samples.size < EpgTextEncoding.MIN_SAMPLES) return null
+        if (samples.isEmpty()) return null
         val encoded = samples.count { looksLikeBase64Text(it) }
-        val answer = EpgTextEncoding.panelEncodes(encoded, samples.size)
+        // Accumulate across responses instead of latching on this one: a single short
+        // EPG can minority-pass by chance (see DECISION_MIN_SAMPLES) and must not decide
+        // the panel. Undecided batches return null and fall back to the strong per-value
+        // decode; a whole-table response decides on its own, as its samples clear the bar.
+        val evidence = epgTextEvidenceCache.computeIfAbsent(serverUrl) {
+            EpgTextEncoding.PanelEvidence()
+        }
+        val answer = evidence.add(encoded, samples.size) ?: return null
         epgTextEncodedCache[serverUrl] = answer
+        epgTextEvidenceCache.remove(serverUrl, evidence)
         return answer
     }
 

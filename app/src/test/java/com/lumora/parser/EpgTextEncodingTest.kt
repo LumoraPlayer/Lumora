@@ -3,6 +3,7 @@ package com.lumora.parser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,5 +103,46 @@ class EpgTextEncodingTest {
         // A longer plain title that happens to be valid base64 but decodes to
         // non-text stays as it arrived.
         assertEquals("SkyNewsToday", EpgTextEncoding.decodeStrong("SkyNewsToday", ::decode))
+    }
+
+    @Test
+    fun `a decision needs accumulated samples, not one small batch`() {
+        // A whole short EPG (4 titles) decides nothing on its own, whichever way it leans.
+        assertNull(EpgTextEncoding.decidePanel(encodedSamples = 4, totalSamples = 4))
+        assertNull(EpgTextEncoding.decidePanel(encodedSamples = 0, totalSamples = 4))
+        assertNull(EpgTextEncoding.decidePanel(encodedSamples = 12, totalSamples = 15))
+    }
+
+    @Test
+    fun `accumulated majority decides at the threshold`() {
+        assertEquals(true, EpgTextEncoding.decidePanel(encodedSamples = 16, totalSamples = 16))
+        assertEquals(true, EpgTextEncoding.decidePanel(encodedSamples = 13, totalSamples = 16))
+        assertEquals(false, EpgTextEncoding.decidePanel(encodedSamples = 7, totalSamples = 16))
+        assertEquals(false, EpgTextEncoding.decidePanel(encodedSamples = 2, totalSamples = 16))
+    }
+
+    @Test
+    fun `an unlucky first sports batch does not latch a plain panel`() {
+        // The bug this pins: a short sports EPG whose decodings mostly fail the
+        // plausibility test ("EFL 26/27" and friends) minority-passed, latched the
+        // encoding panel as plain for the process, and left its guide in raw base64.
+        // Accumulated across responses the same panel decides encoding, as it should.
+        val evidence = EpgTextEncoding.PanelEvidence()
+        assertNull(evidence.add(encoded = 1, total = 4))
+        assertNull(evidence.add(encoded = 4, total = 4))
+        assertNull(evidence.add(encoded = 4, total = 4))
+        assertEquals(true, evidence.add(encoded = 4, total = 4))
+        // Latched: later batches change nothing.
+        assertEquals(true, evidence.add(encoded = 0, total = 4))
+    }
+
+    @Test
+    fun `accumulated plain evidence decides plain`() {
+        val evidence = EpgTextEncoding.PanelEvidence()
+        assertNull(evidence.add(encoded = 0, total = 4))
+        assertNull(evidence.add(encoded = 1, total = 4))
+        assertNull(evidence.add(encoded = 0, total = 4))
+        assertEquals(false, evidence.add(encoded = 0, total = 4))
+        assertEquals(false, evidence.add(encoded = 4, total = 4))
     }
 }

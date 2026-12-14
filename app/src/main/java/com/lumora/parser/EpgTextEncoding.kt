@@ -78,6 +78,51 @@ internal object EpgTextEncoding {
         totalSamples >= MIN_SAMPLES && encodedSamples * 2 >= totalSamples
 
     /**
+     * How many titles, accumulated over however many responses it takes, a panel's habit
+     * is decided from before it is latched.
+     *
+     * One response is not enough evidence to latch: a short EPG is a handful of titles
+     * (four on some panels), and a sports channel's handful is acronyms and scores whose
+     * decodings fail [isPlausibleTitle] by chance. Latching "plain" from that first
+     * handful misclassified an encoding panel for the whole process and left its guide
+     * in raw base64 until the app restarted. Sixteen accumulated titles - one table
+     * response, or a few short ones - is past that coincidence range in both directions.
+     */
+    const val DECISION_MIN_SAMPLES = 16
+
+    /**
+     * The panel's habit from accumulated evidence: null while fewer than
+     * [DECISION_MIN_SAMPLES] titles have been seen, so no one small response decides it.
+     */
+    fun decidePanel(encodedSamples: Int, totalSamples: Int): Boolean? =
+        if (totalSamples < DECISION_MIN_SAMPLES) null
+        else panelEncodes(encodedSamples, totalSamples)
+
+    /**
+     * Evidence toward a panel's habit, accumulated across responses until [decidePanel]
+     * decides. Once decided the answer is fixed and later batches change nothing.
+     */
+    class PanelEvidence {
+        private var encodedSamples = 0
+        private var totalSamples = 0
+
+        @Volatile
+        private var decision: Boolean? = null
+
+        /** Adds one response's counts; returns the latched habit once decided, else null. */
+        @Synchronized
+        fun add(encoded: Int, total: Int): Boolean? {
+            decision?.let { return it }
+            if (total <= 0) return null
+            encodedSamples += encoded.coerceIn(0, total)
+            totalSamples += total
+            val answer = decidePanel(encodedSamples, totalSamples)
+            if (answer != null) decision = answer
+            return decision
+        }
+    }
+
+    /**
      * Per-value decoding for batches too small to decide the panel's habit (a short
      * EPG's handful of titles, XMLTV feeds with no panel concept at all). Conservative
      * by design: the value must be base64-shaped, at least [MIN_STRONG_LENGTH] long
