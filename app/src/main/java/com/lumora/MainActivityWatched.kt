@@ -214,6 +214,12 @@ private fun MainActivity.seriesTitleForEpisode(
     fallbackSeriesTitle: String? = null
 ): String? {
     if (item.episodeNum == null) return null
+    // A TMDB-filled episode row (see tmdbSeasonsFor) already states its show in categoryName
+    // and has no parent card in the catalogue. Falling through to resolveHomeTileSeries
+    // scanned the whole series list for every one of those rows - on a show with several
+    // TMDB-filled seasons that ran once per episode (both on the detail screen and in the
+    // whole-series watched pass) and held the loading spinner for tens of seconds.
+    tmdbPlaceholderSeriesName(item)?.let { return it }
     seriesTitleFromEpisodeName(item.name)?.let { return it }
     resolveHomeTileSeries(item)?.let { return cleanVodTitle(it.name) }
     // The screen this row is bound on already knows its show. That is the difference between
@@ -221,6 +227,19 @@ private fun MainActivity.seriesTitleForEpisode(
     // resident) and an unticked one: without the fallback it had no shared key at all.
     return fallbackSeriesTitle?.takeIf { it.isNotBlank() }
 }
+
+/**
+ * The series name carried by a TMDB episode placeholder (see `tmdbSeasonsFor`), or null for
+ * any other channel. Placeholder ids are `<seriesId>:s<season>e<episode>` and their
+ * `categoryName` holds the show's title; they have no catalogue card of their own.
+ */
+internal fun tmdbPlaceholderSeriesName(item: Channel): String? {
+    if (item.episodeNum == null || item.url.isNotBlank()) return null
+    if (!TMDB_PLACEHOLDER_ID_REGEX.containsMatchIn(item.id)) return null
+    return item.categoryName?.takeIf { it.isNotBlank() }
+}
+
+private val TMDB_PLACEHOLDER_ID_REGEX = Regex(""":s\d+e\d+$""")
 
 /**
  * Whether [item] has been watched, by any copy of it on any provider.
