@@ -1343,6 +1343,15 @@ class MainActivity : AppCompatActivity() {
     internal var lastVideoWidth = 16
     internal var lastVideoHeight = 9
 
+    /** True while the fullscreen player renders through the composited TextureView (the
+     *  projected car display) rather than the hardware-overlay SurfaceView. The ordinary
+     *  window keeps the SurfaceView for power/perf; on a car host the TextureView stays inside
+     *  the view tree so aspect bounds, safe-area clipping and host chrome compose correctly. */
+    internal var playerUsesTextureView = false
+    /** Cached Surface wrapping the active TextureView's SurfaceTexture for frame-rate voting. */
+    internal var playerTextureSurface: android.view.Surface? = null
+    internal var playerTextureSurfaceTexture: android.graphics.SurfaceTexture? = null
+
     // ── Numeric Remote Input ────────────────────
     internal val digitInputBuffer = StringBuilder(6)
     internal var isDigitEntryActive = false
@@ -2115,7 +2124,7 @@ class MainActivity : AppCompatActivity() {
      * Whether this Activity is the copy on the car's projected display rather than the one in
      * someone's hand - a phone opened while the car is connected is still a phone.
      */
-    private fun isOnCarDisplay(): Boolean =
+    internal fun isOnCarDisplay(): Boolean =
         if (Build.VERSION.SDK_INT >= 30) (display?.displayId ?: Display.DEFAULT_DISPLAY) != Display.DEFAULT_DISPLAY
         else @Suppress("DEPRECATION") (windowManager.defaultDisplay.displayId != Display.DEFAULT_DISPLAY)
 
@@ -2316,7 +2325,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Insets the app's chrome out from under the system bars.
+     * Insets the app's chrome and the video stage out from under the system bars.
      *
      * With targetSdk 36 the window is laid out edge-to-edge on Android 15+, so without this
      * the toolbar draws *behind* the status bar: on a portrait phone the settings/refresh
@@ -2324,13 +2333,22 @@ class MainActivity : AppCompatActivity() {
      * status bar takes those touches first (landscape "worked" only because the bar is shorter
      * there and the buttons cleared it).
      *
-     * Applied to the chrome layers rather than the window root so video keeps filling the
-     * screen behind them - the player's controls overlay gets the same padding, so its own
-     * buttons stay clear of the bars, while the surface underneath stays full-bleed. The
-     * cutout inset is included for phones with a camera notch in the status bar area.
+     * The player's aspect container gets the same insets, so the visible picture is measured
+     * against the usable area instead of the raw window: on a car display (whose system bar is
+     * the exit/menu strip) the bars no longer cover/crop the image, and FIT/ZOOM/STRETCH produce
+     * visibly different results even on a 16:9 stream and a 16:9 screen once the bar's strip is
+     * excluded. The controls overlay is padded too, so its buttons stay clear of the bars; the
+     * container's black background still fills the full-bleed window behind them. The cutout
+     * inset is included for phones with a camera notch in the status bar area.
      */
     private fun applySystemBarInsets() {
-        val targets = listOf(binding.mainContent, binding.contentDetailLayout, binding.controlsOverlay)
+        val targets = listOf(
+            binding.mainContent,
+            binding.contentDetailLayout,
+            binding.controlsOverlay,
+            binding.playerAspectContainer,
+            binding.playerSubtitleView,
+        )
         val basePadding = targets.map { intArrayOf(it.paddingLeft, it.paddingTop, it.paddingRight, it.paddingBottom) }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val insets = windowInsets.getInsets(
@@ -2579,6 +2597,7 @@ class MainActivity : AppCompatActivity() {
         qrManager.stop()
         displayFrameRateController?.release()
         displayFrameRateController = null
+        releasePlayerTextureSurface()
         epgQrReceived = null
         playerManager.release()
         if (::sleepTimer.isInitialized) sleepTimer.stop()

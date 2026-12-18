@@ -506,17 +506,29 @@ internal fun MainActivity.updateSideMenuSearchVisibility() {
     }
 }
 
-/** Discover (TMDB browse) is only useful once there's nothing else to browse: with an
- *  IPTV or Jellyfin provider enabled and no plugin, its own catalog covers Movies/Series
- *  and Discover would just be a second, disconnected way in - but a plugin (stream_search
- *  or scraper_sites) is Discover's own way of finding something to play, so it stays even
- *  once a provider exists (the startup chooser's "Both" pairs an IPTV/Jellyfin provider
- *  with public streaming plugins on purpose - a provider must not switch the plugins'
- *  entry point off). Also re-points its neighbors' D-pad targets, which have to skip the
- *  tab while it is GONE - a nextFocus onto a GONE view resolves to nothing and the press
- *  is silently eaten. */
+/**
+ * Whether Discover (TMDB browse) should stay on the tab bar.
+ *
+ * With a provider enabled and no stream plugin it used to hide, because the provider's own
+ * catalogue covered Movies/Series - but a live-only panel carries no films or series at all,
+ * so hiding Discover removed the only place to browse for them (and the only route to a
+ * streaming-site install/Find & Play flow). Keep Discover when there is no local VOD catalogue
+ * to stand in for it, or when any providerless source (stream_search plugin, built-in scraper
+ * sites, Stremio addon) is enabled - the startup chooser's "Both" pairs those with a provider
+ * on purpose, and a provider must not switch their entry point off.
+ */
+internal fun discoverTabAvailable(
+    hasProviderEnabled: Boolean,
+    hasProviderlessSource: Boolean,
+    hasLocalVodCatalog: Boolean,
+): Boolean = !hasProviderEnabled || hasProviderlessSource || !hasLocalVodCatalog
+
 internal fun MainActivity.updateDiscoverTabVisibility() {
-    val available = !hasProviderEnabled() || hasProviderlessSource()
+    // "Local VOD catalogue" means the provider actually gave us films/series to browse, not
+    // merely that its Movies/Series switches are on: a panel can advertise those categories
+    // and still contain only live channels.
+    val hasLocalVod = filmList.isNotEmpty() || seriesList.isNotEmpty()
+    val available = discoverTabAvailable(hasProviderEnabled(), hasProviderlessSource(), hasLocalVod)
     binding.tabDiscover.visibility = if (available) View.VISIBLE else View.GONE
     binding.btnSearch.nextFocusLeftId = if (available) R.id.tabDiscover else R.id.tabFilms
     // The tab vanishing under the user (a provider enabled while they are in Discover)

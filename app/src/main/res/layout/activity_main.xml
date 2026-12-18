@@ -2908,16 +2908,32 @@
             android:clipToPadding="false"
         android:visibility="gone">
 
+        <!-- The video container is padded by the system-bar/cutout safe area (see
+             MainActivity.applySystemBarInsets), so aspect modes are sized against the visible
+             picture rather than the raw window and a car's system bar cannot cover the frame.
+             clipToPadding also crops a ZOOM-sized child at that safe edge. The TextureView is
+             used on the projected car display instead of the SurfaceView: a SurfaceView is a
+             separate hardware layer that can escape those bounds / be composited over the host
+             chrome, while an ordinary composited TextureView stays clipped and resized with the
+             view tree. On TV/phone the fullscreen player keeps the SurfaceView for performance. -->
         <com.lumora.player.VideoAspectFrameLayout
             android:id="@+id/playerAspectContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@android:color/black">
+            android:background="@android:color/black"
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
             <SurfaceView
                 android:id="@+id/playerSurface"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
+
+            <TextureView
+                android:id="@+id/playerTexture"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
         </com.lumora.player.VideoAspectFrameLayout>
 
         <androidx.media3.ui.SubtitleView

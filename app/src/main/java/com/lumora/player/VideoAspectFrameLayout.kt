@@ -7,12 +7,17 @@ import android.widget.FrameLayout
 import kotlin.math.roundToInt
 
 /**
- * Sizes/positions its single video child (SurfaceView) inside its own always-full-size
- * bounds according to the video's real aspect ratio, instead of Media3's default of just
- * stretching the decoded frame to fill whatever surface bounds it's given. Hand-rolled
- * instead of pulling in media3-ui (PlayerView, subtitle view, etc.) for this one widget -
- * keeps this app's footprint minimal, which matters on the underpowered Fire TV Stick
- * this app targets.
+ * Sizes/positions its visible video children (SurfaceView, or the TextureView used on the
+ * projected car display) inside its padded content box according to the video's real aspect
+ * ratio, instead of Media3's default of just stretching the decoded frame to fill whatever
+ * surface bounds it's given. Hand-rolled instead of pulling in media3-ui (PlayerView,
+ * subtitle view, etc.) for this one widget - keeps this app's footprint minimal, which
+ * matters on the underpowered Fire TV Stick this app targets.
+ *
+ * Padding is the system-bar/cutout safe area applied by MainActivity.applySystemBarInsets():
+ * sizing against the content box rather than the raw window means FIT/ZOOM/FILL are computed
+ * for the visible picture, and a car's system bar (its exit/menu strip) cannot cover the
+ * frame. The child is still clipped to that box when ZOOM overflows.
  */
 class VideoAspectFrameLayout @JvmOverloads constructor(
     context: Context,
@@ -38,45 +43,67 @@ class VideoAspectFrameLayout @JvmOverloads constructor(
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         super.onMeasure(widthSpec, heightSpec)
-        val child = getChildAt(0) ?: return
-        val viewWidth = measuredWidth
-        val viewHeight = measuredHeight
-        if (viewWidth == 0 || viewHeight == 0 || videoAspectRatio <= 0f || resizeMode == Mode.FILL) {
-            child.measure(
-                MeasureSpec.makeMeasureSpec(viewWidth, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(viewHeight, MeasureSpec.EXACTLY)
-            )
-            return
+        val contentWidth = (measuredWidth - paddingLeft - paddingRight).coerceAtLeast(0)
+        val contentHeight = (measuredHeight - paddingTop - paddingBottom).coerceAtLeast(0)
+        val size = videoChildSize(contentWidth, contentHeight, videoAspectRatio, resizeMode)
+        val widthExact = MeasureSpec.makeMeasureSpec(size.width, MeasureSpec.EXACTLY)
+        val heightExact = MeasureSpec.makeMeasureSpec(size.height, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == GONE) continue
+            child.measure(widthExact, heightExact)
         }
-
-        val containerAspect = viewWidth.toFloat() / viewHeight
-        // FIT picks whichever constraint keeps the video fully inside the bounds
-        // (letterbox/pillarbox bars). ZOOM picks the opposite constraint so the video
-        // overflows and covers the bounds completely (cropped edges) instead.
-        val heightConstrained = if (resizeMode == Mode.ZOOM) containerAspect <= videoAspectRatio else containerAspect > videoAspectRatio
-        val childWidth: Int
-        val childHeight: Int
-        if (heightConstrained) {
-            childHeight = viewHeight
-            childWidth = (viewHeight * videoAspectRatio).roundToInt()
-        } else {
-            childWidth = viewWidth
-            childHeight = (viewWidth / videoAspectRatio).roundToInt()
-        }
-        child.measure(
-            MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
-        )
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val child = getChildAt(0) ?: return
-        val viewWidth = r - l
-        val viewHeight = b - t
-        val childWidth = child.measuredWidth
-        val childHeight = child.measuredHeight
-        val left = (viewWidth - childWidth) / 2
-        val top = (viewHeight - childHeight) / 2
-        child.layout(left, top, left + childWidth, top + childHeight)
+        val contentLeft = paddingLeft
+        val contentTop = paddingTop
+        val contentWidth = (r - l - paddingLeft - paddingRight).coerceAtLeast(0)
+        val contentHeight = (b - t - paddingTop - paddingBottom).coerceAtLeast(0)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == GONE) continue
+            val childWidth = child.measuredWidth
+            val childHeight = child.measuredHeight
+            val left = contentLeft + (contentWidth - childWidth) / 2
+            val top = contentTop + (contentHeight - childHeight) / 2
+            child.layout(left, top, left + childWidth, top + childHeight)
+        }
+    }
+}
+
+/** Pixel size of the video child inside a [containerWidth] x [containerHeight] content box. */
+internal data class VideoChildSize(val width: Int, val height: Int)
+
+/**
+ * Pure sizing rule used by [VideoAspectFrameLayout], kept separate so the mode matrix can be
+ * pinned by plain JVM tests.
+ *
+ * FIT picks whichever constraint keeps the video fully inside the content box (letterbox or
+ * pillarbox bars). ZOOM picks the opposite constraint so the video overflows and covers the
+ * box completely (cropped edges). FILL stretches the frame to the whole box. Unknown/zero
+ * aspect ratios and degenerate boxes fall back to the full content box.
+ */
+internal fun videoChildSize(
+    containerWidth: Int,
+    containerHeight: Int,
+    videoAspectRatio: Float,
+    mode: VideoAspectFrameLayout.Mode
+): VideoChildSize {
+    val w = containerWidth.coerceAtLeast(0)
+    val h = containerHeight.coerceAtLeast(0)
+    if (w == 0 || h == 0 || !videoAspectRatio.isFinite() || videoAspectRatio <= 0f || mode == VideoAspectFrameLayout.Mode.FILL) {
+        return VideoChildSize(w, h)
+    }
+    val containerAspect = w.toFloat() / h
+    val heightConstrained = if (mode == VideoAspectFrameLayout.Mode.ZOOM) {
+        containerAspect <= videoAspectRatio
+    } else {
+        containerAspect > videoAspectRatio
+    }
+    return if (heightConstrained) {
+        VideoChildSize((h * videoAspectRatio).roundToInt().coerceAtLeast(1), h)
+    } else {
+        VideoChildSize(w, (w / videoAspectRatio).roundToInt().coerceAtLeast(1))
     }
 }

@@ -10,7 +10,10 @@ import android.view.PixelCopy
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.view.SurfaceHolder
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -96,17 +99,19 @@ internal fun MainActivity.setupPlayerControls() {
     // starting a new stream recovered it. That is the "freezes when I touch the controls"
     // report - worst on TV firmware that destroys the surface for dialogs. Re-arm on every
     // (re)creation; clear on destruction so the player never holds a dead Surface.
+    playerUsesTextureView = isOnCarDisplay()
+    bindPlayerVideoViewVisibility()
     binding.playerSurface.holder.addCallback(object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
-            playerManager.setVideoSurface(holder.surface)
+            if (!playerUsesTextureView) playerManager.setVideoSurface(holder.surface)
         }
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            playerManager.setVideoSurface(holder.surface)
+            if (!playerUsesTextureView) playerManager.setVideoSurface(holder.surface)
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
-            playerManager.setVideoSurface(null)
+            if (!playerUsesTextureView) playerManager.setVideoSurface(null)
         }
     })
     // showControls() here restarts the 4s auto-hide: this button consumes the OK press
@@ -186,7 +191,7 @@ internal fun MainActivity.setupPlayerControls() {
     setupPlayerOptionsControls()
     // Display refresh-rate matching: opt-in on phones, on by default on TV (see the controller).
     displayFrameRateController?.release()
-    displayFrameRateController = com.lumora.player.DisplayFrameRateController(binding.playerSurface)
+    displayFrameRateController = com.lumora.player.DisplayFrameRateController { currentPlayerSurface() }
     playerManager.getExoPlayer().addListener(object : Player.Listener {
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             updateDisplayFrameRate()
@@ -353,14 +358,14 @@ internal fun MainActivity.setupPlayerControls() {
     scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             // Pinch around the focal point, clamped inside the surface bounds.
-            val surface = binding.playerSurface
+            val surface = activePlayerVideoView()
             surface.pivotX = detector.focusX.coerceIn(0f, surface.width.toFloat())
             surface.pivotY = detector.focusY.coerceIn(0f, surface.height.toFloat())
             return true
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            val surface = binding.playerSurface
+            val surface = activePlayerVideoView()
             val newScale = (surface.scaleX * detector.scaleFactor).coerceIn(ZOOM_MIN, ZOOM_MAX)
             surface.scaleX = newScale
             surface.scaleY = newScale
@@ -610,6 +615,62 @@ internal fun MainActivity.setupPlayerControls() {
     })
 }
 
+/** Shows only the active video child (SurfaceView on TV/phone, TextureView on the car
+ *  display) inside [VideoAspectFrameLayout]. */
+internal fun MainActivity.bindPlayerVideoViewVisibility() {
+    binding.playerSurface.visibility = if (playerUsesTextureView) View.GONE else View.VISIBLE
+    binding.playerTexture.visibility = if (playerUsesTextureView) View.VISIBLE else View.GONE
+}
+
+/** The video view currently attached to the player, for pinch-zoom and visibility checks. */
+internal fun MainActivity.activePlayerVideoView(): View =
+    if (playerUsesTextureView) binding.playerTexture else binding.playerSurface
+
+/**
+ * Picks and attaches the player's render target for the current display.
+ *
+ * The projected car display uses a TextureView: unlike a SurfaceView's separate
+ * hardware layer (which can escape the view bounds / be composited over the host's exit and
+ * menu bar), a TextureView is an ordinary composited view, so VideoAspectFrameLayout's FIT /
+ * ZOOM / FILL bounds and the system-bar safe-area clip are honoured on the car screen. TV and
+ * phones keep the cheaper SurfaceView path.
+ */
+internal fun MainActivity.attachPlayerVideo() {
+    val useTexture = isOnCarDisplay()
+    if (useTexture != playerUsesTextureView) {
+        releasePlayerTextureSurface()
+        playerUsesTextureView = useTexture
+        bindPlayerVideoViewVisibility()
+    }
+    if (playerUsesTextureView) {
+        playerManager.setTextureView(binding.playerTexture)
+    } else {
+        playerManager.setSurfaceView(binding.playerSurface)
+    }
+}
+
+/** Stable Surface for DisplayFrameRateController: the SurfaceView's holder surface, or a
+ *  cached Surface wrapping the active TextureView's SurfaceTexture on the car display. */
+internal fun MainActivity.currentPlayerSurface(): Surface? {
+    if (!playerUsesTextureView) {
+        releasePlayerTextureSurface()
+        return runCatching { binding.playerSurface.holder.surface }.getOrNull()
+    }
+    val texture = binding.playerTexture.surfaceTexture ?: return null
+    if (playerTextureSurfaceTexture !== texture) {
+        releasePlayerTextureSurface()
+        playerTextureSurfaceTexture = texture
+        playerTextureSurface = runCatching { Surface(texture) }.getOrNull()
+    }
+    return playerTextureSurface
+}
+
+internal fun MainActivity.releasePlayerTextureSurface() {
+    runCatching { playerTextureSurface?.release() }
+    playerTextureSurface = null
+    playerTextureSurfaceTexture = null
+}
+
 // ── Update ──────────────────────────────────────
 
 /**
@@ -840,10 +901,12 @@ internal fun MainActivity.showPlayerFor(
     binding.playerLayout.keepScreenOn = true
     // Every new video starts unzoomed - a pinch-zoom from a previous session must not
     // carry over into the next title.
-    binding.playerSurface.scaleX = 1f
-    binding.playerSurface.scaleY = 1f
-    binding.playerSurface.pivotX = 0f
-    binding.playerSurface.pivotY = 0f
+    listOf(binding.playerSurface, binding.playerTexture).forEach { video ->
+        video.scaleX = 1f
+        video.scaleY = 1f
+        video.pivotX = 0f
+        video.pivotY = 0f
+    }
     applyStatus()
     setPlayerIdentityTitle(playerIdentityTitle(channel))
     binding.playerSubtitle.visibility = View.GONE
@@ -921,7 +984,7 @@ internal fun MainActivity.showPlayerFor(
     startBlackFrameWatch()
     startVodQualityWatch(channel)
     binding.playerAspectContainer.videoAspectRatio = 0f
-    playerManager.setSurfaceView(binding.playerSurface)
+    attachPlayerVideo()
     // No controls bar on start (it used to pop open on every play): it covered the opening
     // frames and fought the skip pill for focus the moment the pill appeared. The bar is one
     // press away - any direction reveals it (see onKeyDown's reveal branch) - and a media
@@ -2720,6 +2783,22 @@ internal fun MainActivity.checkForBlackFrame() {
         mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
         return
     }
+    if (playerUsesTextureView) {
+        // Car-display path: the fullscreen player is a TextureView, readable directly via
+        // getBitmap on every API level (the preview pane already samples this way).
+        val texture = binding.playerTexture
+        if (texture.width <= 0 || texture.height <= 0 || !texture.isAvailable) {
+            mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
+            return
+        }
+        val sample = runCatching { texture.getBitmap(32, 18) }.getOrNull()
+        if (sample == null) {
+            mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
+            return
+        }
+        handleBlackFrameSample(sample, success = true)
+        return
+    }
     val surfaceView = binding.playerSurface
     if (surfaceView.width <= 0 || surfaceView.height <= 0 || !surfaceView.holder.surface.isValid) {
         mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
@@ -2739,40 +2818,49 @@ internal fun MainActivity.checkForBlackFrame() {
     val sample = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
     try {
         PixelCopy.request(surfaceView, sample, { result ->
-            if (isDestroyed || !isPlayerVisible) { sample.recycle(); return@request }
-            val current = lumaArray(sample)
-            val luma = if (current.isNotEmpty()) current.sum() / (current.size * 3) else 255
-            val previous = lastBlackFrameLuma
-            lastBlackFrameLuma = current
-            val movedFraction = if (previous == null) 1f else motionFraction(previous, current)
-            val isBlack = result == PixelCopy.SUCCESS &&
-                luma < BLACK_FRAME_LUMA_THRESHOLD &&
-                movedFraction < BLACK_FRAME_MOTION_FRACTION
-            sample.recycle()
-            blackFrameStreak = if (isBlack) blackFrameStreak + 1 else 0
-            if (!isBlack) blackFrameOfflineNotified = false
-            if (blackFrameStreak >= BLACK_FRAME_STREAK_THRESHOLD && !withinFailoverGrace()) {
-                blackFrameStreak = 0
-                if (!tryNextQualityVersion(getString(R.string.play_channel_offline_switching))) {
-                    // Said once per outage, not once per streak: the watchdog keeps sampling
-                    // below, so without the latch a dead channel left on screen re-toasts
-                    // every few seconds for as long as it is left there. Cleared by the first
-                    // frame that isn't black.
-                    if (!blackFrameOfflineNotified) {
-                        blackFrameOfflineNotified = true
-                        Toast.makeText(this, getString(R.string.play_channel_offline), Toast.LENGTH_SHORT).show()
-                    }
-                    // No version to fail over to, but the watchdog must keep sampling - a
-                    // dead feed that later recovers (or a version whose dead-mark expires)
-                    // would otherwise never be noticed again.
-                    mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
-                }
-            } else {
-                mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
-            }
+            handleBlackFrameSample(sample, success = result == PixelCopy.SUCCESS)
         }, mainHandler)
     } catch (e: Exception) {
         sample.recycle()
+        mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
+    }
+}
+
+/** Applies one sampled frame to the black-frame watchdog and re-arms it. Shared by the
+ *  PixelCopy SurfaceView path and the TextureView getBitmap path so the verdict is identical. */
+private fun MainActivity.handleBlackFrameSample(sample: Bitmap, success: Boolean) {
+    if (isDestroyed || !isPlayerVisible) {
+        sample.recycle()
+        return
+    }
+    val current = lumaArray(sample)
+    val luma = if (current.isNotEmpty()) current.sum() / (current.size * 3) else 255
+    val previous = lastBlackFrameLuma
+    lastBlackFrameLuma = current
+    val movedFraction = if (previous == null) 1f else motionFraction(previous, current)
+    val isBlack = success &&
+        luma < BLACK_FRAME_LUMA_THRESHOLD &&
+        movedFraction < BLACK_FRAME_MOTION_FRACTION
+    sample.recycle()
+    blackFrameStreak = if (isBlack) blackFrameStreak + 1 else 0
+    if (!isBlack) blackFrameOfflineNotified = false
+    if (blackFrameStreak >= BLACK_FRAME_STREAK_THRESHOLD && !withinFailoverGrace()) {
+        blackFrameStreak = 0
+        if (!tryNextQualityVersion(getString(R.string.play_channel_offline_switching))) {
+            // Said once per outage, not once per streak: the watchdog keeps sampling
+            // below, so without the latch a dead channel left on screen re-toasts
+            // every few seconds for as long as it is left there. Cleared by the first
+            // frame that isn't black.
+            if (!blackFrameOfflineNotified) {
+                blackFrameOfflineNotified = true
+                Toast.makeText(this, getString(R.string.play_channel_offline), Toast.LENGTH_SHORT).show()
+            }
+            // No version to fail over to, but the watchdog must keep sampling - a
+            // dead feed that later recovers (or a version whose dead-mark expires)
+            // would otherwise never be noticed again.
+            mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
+        }
+    } else {
         mainHandler.postDelayed(blackFrameCheckRunnable, BLACK_FRAME_CHECK_INTERVAL_MS)
     }
 }
@@ -3238,7 +3326,7 @@ internal fun MainActivity.updateDisplayFrameRate() {
     val player = playerManager.getExoPlayer()
     val active = player.playbackState == Player.STATE_READY &&
         !isInPictureInPictureMode &&
-        binding.playerSurface.visibility == View.VISIBLE
+        activePlayerVideoView().visibility == View.VISIBLE
     if (!active) {
         controller.clear()
         return

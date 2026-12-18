@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
-import android.view.SurfaceView
 
 /**
  * Votes the video's frame rate to the display so 24/25/50 fps content does not judder on a
@@ -18,9 +17,11 @@ import android.view.SurfaceView
  * because a fast zap produces a new track list every second or two, and a mode switch per zap
  * is worse than the judder it fixes.
  *
+ * [surfaceProvider] returns the Surface the player is currently rendering into - a SurfaceView
+ * holder off the car display, or a Surface wrapping the TextureView's SurfaceTexture on it.
  * API 31+ only; below that this is a no-op and the stream plays exactly as it did before.
  */
-class DisplayFrameRateController(private val surfaceView: SurfaceView) {
+class DisplayFrameRateController(private val surfaceProvider: () -> Surface?) {
 
     private val handler = Handler(Looper.getMainLooper())
     private var requestedRate: Float? = null
@@ -50,7 +51,7 @@ class DisplayFrameRateController(private val surfaceView: SurfaceView) {
 
     private fun apply(rate: Float?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val surface = runCatching { surfaceView.holder.surface }.getOrNull() ?: return
+        val surface = runCatching { surfaceProvider() }.getOrNull() ?: return
         if (!surface.isValid) {
             // The Surface is gone (the layout was hidden, or the surface was recreated), so
             // nothing is applied to *it*: forget the vote. `appliedRate` records a value, not
