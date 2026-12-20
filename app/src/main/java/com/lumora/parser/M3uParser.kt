@@ -26,8 +26,44 @@ object M3uParser {
 
     data class ParseResult(
         val channels: List<Channel>,
-        val header: String? = null
+        val header: String? = null,
+        /** EPG source URLs declared by the playlist's `#EXTM3U` header (`url-tvg` /
+         *  `x-tvg-url` / `tvg-url`), in declaration order, deduplicated. */
+        val epgUrls: List<String> = emptyList()
     )
+
+    /** `#EXTM3U url-tvg="..."` / `x-tvg-url=...` / `tvg-url=...`, quoted or bare. */
+    private val EPG_URL_ATTR = Regex(
+        """(?:^|\s)(url-tvg|x-tvg-url|tvg-url)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+))""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Reads the EPG source URL(s) from an M3U `#EXTM3U` header. Playlists commonly advertise
+     * one or several XMLTV feeds via `url-tvg="https://...,https://..."` (M3UPT does this);
+     * `x-tvg-url` and `tvg-url` are common aliases. More than one URL may be comma/semicolon
+     * or whitespace separated inside the same quoted value.
+     */
+    internal fun epgUrlsFromHeader(header: String?): List<String> {
+        if (header.isNullOrBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (match in EPG_URL_ATTR.findAll(header)) {
+            val raw = match.groupValues[2].takeIf { it.isNotEmpty() }
+                ?: match.groupValues[3].takeIf { it.isNotEmpty() }
+                ?: match.groupValues[4]
+            for (piece in raw.split(',', ';')) {
+                for (token in piece.trim().split(Regex("\\s+"))) {
+                    val url = token.trim().trim('"', '\'')
+                    if (url.startsWith("http://", ignoreCase = true) ||
+                        url.startsWith("https://", ignoreCase = true)
+                    ) {
+                        out.add(url)
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
 
     private val MOVIE_GROUP_KEYWORDS = setOf(
         "movie", "movies", "film", "films", "vod", "pelicula", "peliculas"
@@ -279,7 +315,11 @@ object M3uParser {
             }
         }
 
-        return ParseResult(channels = channels, header = header)
+        return ParseResult(
+            channels = channels,
+            header = header,
+            epgUrls = epgUrlsFromHeader(header)
+        )
     }
 
     private fun parseChannel(

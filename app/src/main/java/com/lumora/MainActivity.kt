@@ -3617,7 +3617,11 @@ class MainActivity : AppCompatActivity() {
  *  per-backend fetches now live in sibling files (MainActivityProviders/Jellyfin) and every
  *  one of them returns it. */
 internal sealed class FetchResult {
-    data class Success(val channels: List<Channel>) : FetchResult()
+    data class Success(
+        val channels: List<Channel>,
+        /** EPG feeds advertised by an M3U playlist's `url-tvg`/`x-tvg-url` header. */
+        val playlistEpgUrls: List<String> = emptyList()
+    ) : FetchResult()
     data class Failure(val message: String) : FetchResult()
 }
 

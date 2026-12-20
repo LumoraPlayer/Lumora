@@ -18,6 +18,7 @@ import com.lumora.model.MediaServerConfig
 import com.lumora.data.IptvProviderStore
 import com.lumora.data.MediaServerStore
 import com.lumora.data.RedditProviderHealth
+import com.lumora.data.local.entity.EpgSourceEntity
 import com.lumora.data.ScannerStreamFailureWatch
 import com.lumora.data.catalog.CatalogMapping
 import com.lumora.data.catalog.CatalogRepository
@@ -1491,7 +1492,18 @@ internal fun MainActivity.loadAllConfiguredProviders(
         // fetched can't slip back into the catalog. Items with no sourceProviderId
         // (Jellyfin/Plex/anime) always pass.
         val enabledProviderIds = IptvProviderStore.load(prefs).filter { it.enabled }.map { it.id }.toSet()
+        var addedPlaylistEpg = false
         for ((config, result) in fetchResults) {
+            // M3U playlists advertise their XMLTV feeds in the #EXTM3U header (`url-tvg` /
+            // `x-tvg-url`). Register any new ones as EPG sources now that this provider's
+            // catalogue is persisted, so the guide can match its channels immediately.
+            if (result is FetchResult.Success && result.playlistEpgUrls.isNotEmpty() &&
+                config.type == "m3u" && config.id in enabledProviderIds
+            ) {
+                if (importPlaylistEpgSources(config.id, config.name, result.playlistEpgUrls)) {
+                    addedPlaylistEpg = true
+                }
+            }
             when (result) {
                 is FetchResult.Success ->
                     combined += result.channels.filter {
@@ -1523,6 +1535,9 @@ internal fun MainActivity.loadAllConfiguredProviders(
                     errors += "${config.name}: ${result.message}"
                 }
             }
+        }
+        if (addedPlaylistEpg) {
+            com.lumora.data.sync.EpgSyncWorker.enqueue(this@loadAllConfiguredProviders)
         }
         for ((server, deferred) in mediaServerDeferred) {
             if (!uiPainted) {
@@ -1919,6 +1934,7 @@ internal suspend fun MainActivity.fetchM3uChannels(
         // playlist that is hundreds of thousands of predicate calls and the same again in
         // fresh Channel objects, and they used to run on the main thread in the frame right
         // after the download finished (exactly when the import is meant to feel done).
+        var playlistEpgUrls: List<String> = emptyList()
         val channels = withContext(Dispatchers.IO) {
             val live = ArrayList<Channel>()
             var nextFlushAt = System.currentTimeMillis() + M3U_LIVE_FLUSH_MS
@@ -1950,6 +1966,9 @@ internal suspend fun MainActivity.fetchM3uChannels(
                 },
                 onEntry = collectLive
             )
+            // Keep the header's EPG links for the load path to register after this provider's
+            // catalogue is persisted (so the first guide sync can match its channels).
+            playlistEpgUrls = parsed.epgUrls
             // The last flush may have been a while ago - hand over the finished live half so
             // the screen does not wait for the VOD persist below.
             if (onLive != null && live.isNotEmpty()) onLive(live)
@@ -1968,7 +1987,7 @@ internal suspend fun MainActivity.fetchM3uChannels(
                 }
                 .map { it.copy(streamUserAgent = config.userAgent, sourceProviderId = config.id) }
         }
-        FetchResult.Success(channels)
+        FetchResult.Success(channels, playlistEpgUrls)
     } catch (e: CancellationException) {
         throw e
     } catch (e: SecurityException) {
@@ -1978,6 +1997,62 @@ internal suspend fun MainActivity.fetchM3uChannels(
     } catch (e: Exception) {
         FetchResult.Failure(e.message?.take(60) ?: "error")
     }
+}
+
+/**
+ * Registers any new XMLTV feeds an M3U playlist advertises via its `#EXTM3U` header's
+ * `url-tvg` / `x-tvg-url` / `tvg-url` attribute.
+ *
+ * The imported-url set is remembered per provider so a normal refresh does not resurrect a
+ * source the user deliberately removed, while a playlist that later adds a new EPG URL still
+ * gets it registered. URLs already present in EPG Sources (added manually or by another
+ * playlist) are skipped. Returns true only when at least one source row was actually inserted,
+ * which is what tells the caller to kick a guide sync.
+ */
+internal suspend fun MainActivity.importPlaylistEpgSources(
+    providerId: String,
+    providerName: String,
+    urls: List<String>
+): Boolean {
+    if (urls.isEmpty() || providerId.isBlank()) return false
+    val seenKey = "m3u_epg_seen_$providerId"
+    val seen = prefs.getStringSet(seenKey, emptySet()).orEmpty().toMutableSet()
+    val fresh = urls.filter { it !in seen }
+    if (fresh.isEmpty()) return false
+    val added = withContext(Dispatchers.IO) {
+        val dao = database.epgSourceDao()
+        val existing = runCatching { dao.getAll() }.getOrDefault(emptyList())
+        val existingUrls = existing.map { it.url.trim() }.toSet()
+        val usedNames = existing.map { it.name }.toMutableSet()
+        var inserted = false
+        for (url in fresh) {
+            if (url in existingUrls) continue
+            val fileName = url.substringBefore('?').substringBefore('#')
+                .trimEnd('/').substringAfterLast('/')
+            val baseName = fileName.takeIf { it.isNotBlank() }
+                ?.let { "$providerName · $it" }
+                ?: "$providerName EPG"
+            var name = baseName
+            var suffix = 2
+            while (!usedNames.add(name)) name = "$baseName (${suffix++})"
+            val ok = runCatching {
+                dao.insert(
+                    EpgSourceEntity(
+                        id = java.util.UUID.randomUUID().toString(),
+                        name = name,
+                        url = url
+                    )
+                )
+            }.isSuccess
+            if (ok) inserted = true
+        }
+        inserted
+    }
+    // Mark every fresh URL as handled even if it was already in EPG Sources, so it is not
+    // reconsidered on every playlist refresh.
+    seen.addAll(fresh)
+    prefs.edit().putStringSet(seenKey, seen).apply()
+    return added
 }
 
 /** Reads a playlist file stored on this device - the local half of fetchM3uChannels.
