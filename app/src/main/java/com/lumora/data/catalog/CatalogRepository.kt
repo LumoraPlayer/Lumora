@@ -43,6 +43,14 @@ class CatalogRepository private constructor(
             ?: context?.let { ResidentCatalog.ensureLoaded(it, dao) }
 
     /**
+     * The resident model only if it is already built, never waiting on the cold-start
+     * load. [ensureLoaded] can spend many seconds rebuilding the model from the flat cache
+     * on a TV stick, and a first-paint caller that only needs a count must not hold the
+     * screen blank behind that build - the database answers the same query meanwhile.
+     */
+    private fun residentIfReady(): ResidentCatalog.State? = ResidentCatalog.current()
+
+    /**
      * Fills `searchName` for rows written before the v2 column existed.
      *
      * Runs once per process, in pages, each page in one transaction. It deliberately does
@@ -331,7 +339,7 @@ class CatalogRepository private constructor(
         englishOnly: Boolean,
         hideAdult: Boolean
     ): Int = withContext(Dispatchers.IO) {
-        resident()?.let {
+        residentIfReady()?.let {
             return@withContext it.vodCardCount(mediaType, filterKeys, englishOnly, hideAdult)
         }
         if (filterKeys != null && filterKeys.size > SQL_VARIABLE_CHUNK) {

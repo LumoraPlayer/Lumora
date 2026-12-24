@@ -295,6 +295,23 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
 
             vodContentCache = VodContentCache(key, content)
             applyVodContent(content)
+            val startRecycler = if (tab == 1) binding.seriesContent else binding.filmsContent
+            val startAdapter = if (tab == 1) seriesShelfAdapter else filmsShelfAdapter
+            // Bind the cached shelves before selectTab swaps the pane in. applyVodContent
+            // submitted them to the shelf adapter, but the adapter (and its linear layout
+            // manager) was only bound later by applyCategoryFilter - which waits on
+            // buildCategoriesForActiveTab's database count, i.e. on the whole provider
+            // preload. On a Fire TV that left the Movies/Series tab showing the category
+            // rail over a completely blank content pane for ~20s until the catalogue
+            // load finished. Showing the cached shelves now paints the full screen with
+            // the rail's first rows on the same frame.
+            if (
+                startRecycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager ||
+                startRecycler.layoutManager is androidx.recyclerview.widget.GridLayoutManager
+            ) {
+                startRecycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this@restoreCachedVodStartScreen)
+            }
+            startRecycler.bindAdapterIfChanged(startAdapter)
 
             val hasStartContent = if (tab == 1) {
                 content.seriesList.isNotEmpty()
