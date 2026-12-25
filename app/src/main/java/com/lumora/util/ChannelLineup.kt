@@ -38,21 +38,33 @@ internal class ChannelLineup(
         seen.keys.toList()
     }
 
+    /** Exact-token lookup, so a name matching an entry outright costs one map probe instead
+     *  of walking every entry in the lineup. */
+    private val entryIndexByTokens: Map<List<String>, Int> =
+        entries.withIndex().associate { (index, tokens) -> tokens to index }
+
     /** Canonical tokens grouped by first token, so a lookup only ever compares against
      *  entries that could match - the category build runs this over the whole tab. */
     private val byFirstToken: Map<String, List<Int>> = entries.indices.groupBy { entries[it].first() }
 
+    /** Bounded memo: panels repeat a name across quality copies, so the hot names hit. Kept
+     *  bounded because a huge panel would otherwise retain one map entry per channel for the
+     *  process lifetime - and the startup/preview paths now match in bulk without needing
+     *  every name memoised. */
     private val indexCache = ConcurrentHashMap<String, Int>()
 
     /**
      * The lineup index of the entry [channelName] names, or -1 when it is in no entry.
      * Exact canonical equality wins; otherwise the longest entry whose tokens appear
      * contiguously in the channel's (so "Channel 5" lands on 5, and "ITV2 +1" on
-     * ITV2 +1 rather than ITV2). Memoised per raw name - panels repeat the same names
-     * across hundreds of quality copies.
+     * ITV2 +1 rather than ITV2).
      */
-    fun indexOf(channelName: String): Int =
-        indexCache.getOrPut(channelName) { indexOfUncached(channelName) }
+    fun indexOf(channelName: String): Int {
+        indexCache[channelName]?.let { return it }
+        val value = indexOfRawTokens(rawTokens(channelName))
+        if (indexCache.size >= INDEX_CACHE_MAX) indexCache.clear()
+        return indexCache.putIfAbsent(channelName, value) ?: value
+    }
 
     fun matches(channelName: String): Boolean = indexOf(channelName) >= 0
 
@@ -67,12 +79,21 @@ internal class ChannelLineup(
         return channels.filter { indexOf(it.name) == index }
     }
 
-    private fun indexOfUncached(channelName: String): Int {
-        val tokens = canonicalTokens(channelName)
+    /**
+     * Lineup index for tokens already split out by [rawTokens] - lets a bulk pass over
+     * a whole catalogue tokenise each channel once and ask every lineup about it,
+     * instead of each lineup re-normalising every channel name from scratch.
+     */
+    internal fun indexOfRawTokens(raw: List<String>): Int =
+        indexOfCanonicalTokens(canonicalTokensFromRaw(raw))
+
+    private fun indexOfCanonicalTokens(tokens: List<String>): Int {
         if (tokens.isEmpty()) return -1
-        entries.indexOf(tokens).takeIf { it >= 0 }?.let { return it }
+        entryIndexByTokens[tokens]?.let { return it }
         var best = -1
         var bestLength = 0
+        // Sorted so equal-length matches still resolve to the earliest entry in the lineup,
+        // as the old linear entries.indexOf scan did.
         val candidateIndexes = tokens.flatMapTo(sortedSetOf()) { byFirstToken[it].orEmpty() }
         for (index in candidateIndexes) {
             val entry = entries[index]
@@ -115,15 +136,21 @@ internal class ChannelLineup(
         return true
     }
 
-    internal fun canonicalTokens(name: String): List<String> {
-        // Accents stripped first so "Découverte" (list) and "Decouverte" (panel) agree.
-        val unaccented = Normalizer.normalize(name, Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
-        val out = mutableListOf<String>()
-        for (raw in unaccented.lowercase().split(TOKEN_SPLIT)) {
-            if (raw.isEmpty()) continue
-            val aliased = aliases[raw] ?: TOKEN_ALIASES[raw] ?: listOf(NUMBER_WORDS[raw] ?: raw)
-            for (token in aliased) {
+    internal fun canonicalTokens(name: String): List<String> =
+        canonicalTokensFromRaw(rawTokens(name))
+
+    private fun canonicalTokensFromRaw(rawTokens: List<String>): List<String> {
+        if (rawTokens.isEmpty()) return emptyList()
+        val out = ArrayList<String>(rawTokens.size)
+        for (raw in rawTokens) {
+            val aliased = aliases[raw] ?: TOKEN_ALIASES[raw]
+            if (aliased != null) {
+                for (token in aliased) {
+                    if (token in noiseTokens || token in regionTokens) continue
+                    out += token
+                }
+            } else {
+                val token = NUMBER_WORDS[raw] ?: raw
                 if (token in noiseTokens || token in regionTokens) continue
                 out += token
             }
@@ -131,8 +158,68 @@ internal class ChannelLineup(
         return out
     }
 
-    private companion object {
-        val TOKEN_SPLIT = Regex("[^\\p{L}0-9]+")
+    companion object {
+        /** Bound on the per-lineup name memo, so a six-figure catalogue cannot retain one
+         *  entry per channel per lineup forever. */
+        private const val INDEX_CACHE_MAX = 8192
+
+        /**
+         * Normalised, lowercased, split tokens for [name] before lineup-specific aliases,
+         * noise and region filtering. Shared by every lineup and by the bulk matching pass:
+         * normalising a large catalogue once rather than once per country is what keeps the
+         * country rows from stalling startup.
+         *
+         * Pure-ASCII names skip Normalizer and the ICU regex engine entirely - the common
+         * case for IPTV names, and on Android 7.1 that regex path is especially expensive.
+         */
+        internal fun rawTokens(name: String): List<String> {
+            var ascii = true
+            for (c in name) {
+                if (c.code > 0x7f) {
+                    ascii = false
+                    break
+                }
+            }
+            if (ascii) {
+                val out = ArrayList<String>(4)
+                val sb = StringBuilder()
+                for (c in name) {
+                    when {
+                        c in 'A'..'Z' -> sb.append((c.code + 32).toChar())
+                        c in 'a'..'z' || c in '0'..'9' -> sb.append(c)
+                        else -> if (sb.isNotEmpty()) {
+                            out.add(sb.toString())
+                            sb.setLength(0)
+                        }
+                    }
+                }
+                if (sb.isNotEmpty()) out.add(sb.toString())
+                return out
+            }
+            // Accents stripped first so "Découverte" (list) and "Decouverte" (panel) agree.
+            // Walked code point by code point instead of through ICU regexes: faster on
+            // every channel name, and avoids the regex engine entirely on Android 7.1
+            // builds whose ICU-backed Pattern rejects some Unicode property forms.
+            // Semantics match the old `\p{Mn}+` strip + `[^\p{L}0-9]+` split.
+            val unaccented = Normalizer.normalize(name, Normalizer.Form.NFD).lowercase()
+            val out = ArrayList<String>(4)
+            val sb = StringBuilder()
+            var i = 0
+            while (i < unaccented.length) {
+                val cp = unaccented.codePointAt(i)
+                i += Character.charCount(cp)
+                when {
+                    Character.getType(cp) == Character.NON_SPACING_MARK.toInt() -> Unit
+                    Character.isLetter(cp) || cp in '0'.code..'9'.code -> sb.appendCodePoint(cp)
+                    else -> if (sb.isNotEmpty()) {
+                        out.add(sb.toString())
+                        sb.setLength(0)
+                    }
+                }
+            }
+            if (sb.isNotEmpty()) out.add(sb.toString())
+            return out
+        }
 
         /** Words that may surround a matched entry without making it a different
          *  channel - see [extrasAreGeneric]. */

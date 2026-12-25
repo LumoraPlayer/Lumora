@@ -2,6 +2,9 @@
 package com.lumora
 
 import com.lumora.ui.dialog.LumoraDialog
+import com.lumora.ui.dpadFocusIsStuck
+import com.lumora.ui.firstFocusableControl
+import com.lumora.ui.takeDpadFocus
 import android.app.DownloadManager
 import androidx.core.content.ContextCompat
 import android.util.TypedValue
@@ -578,7 +581,7 @@ internal fun MainActivity.selectTab(index: Int) {
         // Music/Cinema/Kids/Documentary a screen down before they were reached.
         // Expanding one is a single toggle (see onCategoryClick), and the bucket
         // row itself already selects the bucket's union.
-        val categories = buildCategoriesForActiveTab()
+        val categories = rebuildCategoriesForActiveTab()
         if (index != 0 && selectedShelfItems == null && selectedRowId != null) {
             // Refresh the stored filter against the rows built for this catalogue. A saved
             // row whose category disappeared (or a catalogue refresh that changed its
@@ -2617,7 +2620,22 @@ internal fun MainActivity.restoreTabFocus() {
         activeTab == 1 -> binding.tabSeries
         else -> binding.tabFilms
     }
-    target.post { target.requestFocus() }
+    target.post { target.takeDpadFocus() }
+}
+
+/**
+ * Recovers a D-pad-dead focus state on the browse screens: nothing focused, or focus parked
+ * on the root/full-screen container (common after a touch interaction put the window in
+ * touch mode). The empty-state chooser gets its first button; other screens get the first
+ * focusable control. Returns true only when it actually moved focus to a real control.
+ */
+internal fun MainActivity.recoverStuckBrowseFocus(): Boolean {
+    if (!dpadFocusIsStuck(binding.root)) return false
+    val target = when {
+        binding.emptyState.isShown -> binding.emptyChooseProvider.takeIf { it.isShown }
+        else -> firstFocusableControl(binding.root)
+    } ?: return false
+    return target.takeDpadFocus()
 }
 
 internal fun MainActivity.loadDetailImage(url: String?, imageView: ImageView, requestedItemId: String) {

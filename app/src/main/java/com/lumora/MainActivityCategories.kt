@@ -501,12 +501,21 @@ internal suspend fun MainActivity.rebuildCategoriesForActiveTab(): List<Category
     }
     val cycle = CompletableDeferred<List<CategoryFilter>>()
     categoryRebuildCycle = cycle
+    categoryRebuildDirty = false
     val job = scope.launch {
         try {
-            var categories = buildCategoriesForActiveTab().also { submitCategories(it) }
+            // Build for whatever tab is active at the start of each pass, and only submit
+            // it while that tab still owns the screen: a switch mid-build must not land the
+            // previous tab's rows on the new tab's rail (the coalesced job is shared across
+            // callers, so it can outlive the tab that started it).
+            var builtTab = activeTab
+            var categories = buildCategoriesForActiveTab(builtTab)
+            if (activeTab == builtTab) submitCategories(categories)
             while (categoryRebuildDirty) {
                 categoryRebuildDirty = false
-                categories = buildCategoriesForActiveTab().also { submitCategories(it) }
+                builtTab = activeTab
+                categories = buildCategoriesForActiveTab(builtTab)
+                if (activeTab == builtTab) submitCategories(categories)
             }
             cycle.complete(categories)
         } catch (t: Throwable) {
@@ -558,7 +567,13 @@ internal fun MainActivity.submitCategories(categories: List<CategoryFilter>) {
         System.currentTimeMillis(),
         "tab=$activeTab rows=${categories.size} current=${categoryAdapter.currentList.size} skipped=$equalToCurrent",
     )
-    if (equalToCurrent) return
+    if (equalToCurrent) {
+        // Rows unchanged, but the selection can still have moved (selectTab/classifyAndShow
+        // resolve the default Live row after the build returns). Re-apply the highlight so
+        // skipping the list submit never leaves the rail on a stale category.
+        categoryAdapter.setSelected(selectedRowId)
+        return
+    }
     // submitList uses AsyncListDiffer which commits the list asynchronously.
     // Set the selected highlight only after the list is committed, otherwise
     // the diff callback can reset the adapter's selected state.
@@ -1426,31 +1441,27 @@ internal fun MainActivity.buildCategoryRows(
             // orders each category by it (see applyCategoryFilter). Each row shows only
             // when its locality is enabled in Regions (or no filter is set).
             val countryRows = if (tab == 0) {
-                CountryLineups.ALL.flatMap { bucket ->
-                    val enabled = CountryLineups.localityEnabled(bucket.localityCode, effectiveRegions)
-                    if (!enabled) {
-                        perf("countryBucket", System.currentTimeMillis(), "${bucket.label} locality=off regions=$effectiveRegions")
-                        return@flatMap emptyList()
-                    }
-                    val matched = list.filter { bucket.lineup.matches(it.name) }
-                    perf("countryBucket", System.currentTimeMillis(), "${bucket.label} matched=${matched.size}")
-                    if (matched.isEmpty()) {
-                        emptyList()
-                    } else {
-                        listOf(
-                            CategoryFilter(
-                                id = bucket.bucketId,
-                                name = bucket.label,
-                                // The guide dedupes variants to one row per lineup entry
-                                // (see applyCategoryFilter), so the count is distinct
-                                // entries, not every variant copy.
-                                count = matched.distinctBy { bucket.lineup.indexOf(it.name) }.size,
-                                pinned = pinned.contains(bucket.bucketId),
-                                channelIds = matched.map { it.id }.toSet(),
-                                isDynamic = true,
-                            )
-                        )
-                    }
+                val activeBuckets = CountryLineups.ALL.filter {
+                    CountryLineups.localityEnabled(it.localityCode, effectiveRegions)
+                }
+                // One shared pass over the list (or the precomputed derive cache when this
+                // is the live list itself) instead of one full scan per country bucket.
+                val matches = liveLineupCache?.takeIf { it.source === list }?.matches
+                    ?: CountryLineups.matchAll(list, activeBuckets)
+                activeBuckets.mapNotNull { bucket ->
+                    val match = matches[bucket.bucketId] ?: return@mapNotNull null
+                    perf("countryBucket", System.currentTimeMillis(), "${bucket.label} matched=${match.matched.size}")
+                    CategoryFilter(
+                        id = bucket.bucketId,
+                        name = bucket.label,
+                        // The guide dedupes variants to one row per lineup entry
+                        // (see applyCategoryFilter), so the count is distinct entries,
+                        // not every variant copy.
+                        count = match.entryCount,
+                        pinned = pinned.contains(bucket.bucketId),
+                        channelIds = match.matched.map { it.id }.toSet(),
+                        isDynamic = true,
+                    )
                 }
             } else {
                 emptyList()
@@ -1950,6 +1961,48 @@ internal fun MainActivity.showSeeAll(shelf: ContentShelf) {
     scope.launch { applyCategoryFilter(wholesale = true) }
 }
 
+/**
+ * Focuses the guide row for [channel] once the adapter has committed and laid it out.
+ * Retries across frames because submitList commits asynchronously and the ViewHolder may
+ * not exist yet; stops as soon as any row (or another screen) already owns focus, so it
+ * never pulls the ring away from a viewer who moved on. The initial preview no longer
+ * depends on the diff's commit callback, which a superseding refresh can drop.
+ */
+internal fun MainActivity.focusOpenedLiveChannel(channel: Channel, attempts: Int = 40) {
+    if (activeTab != 0 || isPlayerVisible || showingHome || showingDiscover || showingDownloads ||
+        showingSports || showingCatchup
+    ) return
+    if (activeSettingsOverlay != null || activeSearchOverlay != null ||
+        isContentDetailVisible || isPersonDetailVisible
+    ) return
+    if (binding.categorySidebar.findFocus() != null) return
+    val focused = binding.liveContent.findFocus()
+    if (focused != null && focused !== binding.liveContent) return
+    val pos = liveAdapter.currentList.indexOfFirst { it.id == channel.id }
+    if (pos >= 0) {
+        val holder = binding.liveContent.findViewHolderForAdapterPosition(pos) as? LiveGuideAdapter.RowViewHolder
+        if (holder?.requestChannelFocus() == true) return
+    }
+    if (attempts > 0) {
+        binding.liveContent.postDelayed({ focusOpenedLiveChannel(channel, attempts - 1) }, 50L)
+    }
+}
+
+/** Content-equality list compare for live channel snapshots: the same catalogue derived
+ *  again into new Channel objects should not be re-submitted to the guide adapter (a second
+ *  submit cancels an in-flight diff's commit callback, which carries first-paint
+ *  focus/preview). Identity is the fast path; otherwise fall back to data-class equality. */
+internal fun sameLiveChannels(a: List<Channel>?, b: List<Channel>): Boolean {
+    if (a === b) return true
+    if (a == null || a.size != b.size) return false
+    for (i in b.indices) {
+        val old = a[i]
+        if (old === b[i]) continue
+        if (old != b[i]) return false
+    }
+    return true
+}
+
 // Series/Films normally use category-based shelves; picking one
 // specific category from the sidebar swaps that tab's RecyclerView to a vertical,
 // scrollable poster grid instead - a horizontal strip isn't enough room to browse
@@ -1983,8 +2036,16 @@ internal suspend fun MainActivity.applyCategoryFilter(
             val isRecent = selectedRowId == RECENT_CATEGORY_ID
             val favoriteIds = if (isFavourites) FavoritesStore.getFavoriteChannelIds(this) else emptySet()
             val brandIds = selectedBrandChannelIds
-            val filteredUnordered = withContext(Dispatchers.Default) {
-                when {
+            // A country bucket presents its channels in lineup order, not provider
+            // order - the whole point of the row - with one row per lineup entry:
+            // a panel's BBC One variants (London/NI/Wales, HD/4K, "BBC 1" vs
+            // "BBC One") all canonicalise to the same entry and would otherwise fill
+            // the top of the guide with copies of the same channel. Both the filter and
+            // the lineup ordering run off-main: matching every name against a lineup is
+            // real work on a large panel.
+            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
+            val filtered = withContext(Dispatchers.Default) {
+                val unordered = when {
                     // Store-backed like Favourites: re-read on every open so the row follows
                     // playback, and adult channels are always dropped (see recentLiveChannels).
                     isRecent -> recentLiveChannels(source)
@@ -2002,24 +2063,7 @@ internal suspend fun MainActivity.applyCategoryFilter(
                     matchIds == null -> source
                     else -> source.filter { it.filterKey() in matchIds }
                 }
-            }
-            // A country bucket presents its channels in lineup order, not provider
-            // order - the whole point of the row. Stable sort, then one row per lineup
-            // entry: a panel's BBC One variants (London/NI/Wales, HD/4K, "BBC 1" vs
-            // "BBC One") all canonicalise to the same entry and would otherwise fill
-            // the top of the guide with copies of the same channel.
-            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
-            val filtered = if (countryLineup != null) {
-                // One row per lineup entry, best-quality copy winning (the same pick
-                // the quality grouping makes in the guide at large): first-in-list
-                // would surface whichever variant the provider happened to list
-                // first - an HD copy ahead of its RAW/4K sibling.
-                filteredUnordered
-                    .sortedBy { countryLineup.indexOf(it.name) }
-                    .groupBy { countryLineup.indexOf(it.name) }.values
-                    .map { group -> group.maxByOrNull { liveQualityScore(it.name) } ?: group.first() }
-            } else {
-                filteredUnordered
+                if (countryLineup != null) CountryLineups.orderByLineup(unordered, countryLineup) else unordered
             }
             // A newer category switch started while this filter ran - its result is the
             // one the user is waiting for, so drop ours rather than overwrite it.
@@ -2031,6 +2075,7 @@ internal suspend fun MainActivity.applyCategoryFilter(
                 // another category's channel playing over an empty guide.
                 releaseLivePreview()
                 binding.guideHeaderBar.visibility = View.GONE
+                livePendingList = emptyList()
                 if (wholesale) liveAdapter.replaceAll(emptyList()) else liveAdapter.submitList(emptyList())
                 if (!refreshLiveInPlace) binding.liveContent.scrollToPosition(0)
                 updateGuideRowWrap()
@@ -2065,32 +2110,70 @@ internal suspend fun MainActivity.applyCategoryFilter(
             showLivePreviewPane()
             // Where a fresh Live open lands: the open-preview channel when this run
             // carries one and it survives the filter, else the list head.
-            val openTargetIndex = if (focusFirstLiveChannel && !refreshLiveInPlace) {
-                liveOpenPreview?.let { preview -> filtered.indexOfFirst { it.id == preview.id } }
+            // An in-place refresh can supersede the first-paint call before it applies its
+            // list (AsyncListDiffer diff timing, or a newer catalogue refresh). When that
+            // happens nothing has opened the Live tab yet - focus is still on the chrome
+            // and no preview is requested - so this refresh has to do the initial focus and
+            // preview tune itself rather than leaving the tab on the tab bar / black pane.
+            val focused = currentFocus
+            val focusOnChromeOrNone = focused == null || focused === binding.root ||
+                focused === binding.tabLive || focused === binding.tabSeries ||
+                focused === binding.tabFilms || focused === binding.tabHome ||
+                focused === binding.tabDiscover ||
+                focused === binding.btnSearch || focused === binding.btnSettings ||
+                focused === binding.btnRefresh || focused === binding.btnProfile
+            val initialOpenPending = activeTab == 0 && refreshLiveInPlace &&
+                !isPlayerVisible && !isContentDetailVisible && !isPersonDetailVisible &&
+                !showingHome && !showingDiscover && !showingDownloads && !showingSports &&
+                activeSettingsOverlay == null && activeSearchOverlay == null &&
+                binding.liveContent.findFocus() == null &&
+                binding.categorySidebar.findFocus() == null &&
+                focusOnChromeOrNone
+            val wantsOpen = (focusFirstLiveChannel && !refreshLiveInPlace) || initialOpenPending
+            val openPreview = liveOpenPreview
+                ?: if (initialOpenPending) previewCandidate(lastFocusedLiveChannel) ?: lastPlayedLiveChannel() else null
+            val openTargetIndex = if (wantsOpen) {
+                openPreview?.let { preview -> filtered.indexOfFirst { it.id == preview.id } }
                     ?.takeIf { it >= 0 } ?: 0
             } else {
                 -1
             }
+            val openTarget = if (wantsOpen) filtered.getOrNull(openTargetIndex) else null
             val commit = Runnable {
                 updateGuideRowWrap()
-                if (focusFirstLiveChannel && !refreshLiveInPlace) {
-                    val target = filtered.getOrNull(openTargetIndex)
-                    if (target != null) {
-                        requestPreviewLoad(target)
-                        // submitList's commit callback fires once the diff is applied, but the
-                        // row's ViewHolder isn't necessarily laid out yet on this same frame - a
-                        // single post() still occasionally lands before RecyclerView's own
-                        // pending layout pass, so nest two: the first just waits for that layout
-                        // request to be queued, the second runs after it's actually done.
-                        binding.liveContent.post {
-                            binding.liveContent.post {
-                                (binding.liveContent.findViewHolderForAdapterPosition(openTargetIndex) as? LiveGuideAdapter.RowViewHolder)
-                                    ?.requestChannelFocus()
-                            }
-                        }
-                    }
+                // A list commit can detach the row that was just focused (the huge initial
+                // diff, or a refresh replacing new Channel objects), dropping focus back to
+                // the root frame. Re-focus the row this open targeted, or whichever row the
+                // preview is on once the new list is attached - but only when focus is
+                // stuck on nothing/root, never when the viewer moved to chrome or the rail.
+                val focusedNow = binding.root.findFocus()
+                if (openTarget != null) {
+                    focusOpenedLiveChannel(openTarget)
+                } else if (focusedNow == null || focusedNow === binding.root) {
+                    val restore = listOfNotNull(previewTargetChannel, lastFocusedLiveChannel)
+                        .firstOrNull { ch -> filtered.any { it.id == ch.id } }
+                        ?: filtered.firstOrNull()
+                    if (restore != null) focusOpenedLiveChannel(restore)
                 }
             }
+            // Start the preview and focus the tuned row immediately, not only from the diff
+            // commit callback: AsyncListDiffer drops that callback when a second list is
+            // submitted before the first diff finishes (the fast-startup catalogue refresh
+            // can do exactly that), which left the Live tab focused on the tab bar with a
+            // black preview. focusOpenedLiveChannel() retries until the row is laid out.
+            openTarget?.let { target ->
+                requestPreviewLoad(target)
+                focusOpenedLiveChannel(target)
+            }
+            // An identical in-place refresh arriving while the previous list is still
+            // committing must not submit a second list either; a wholesale category pick
+            // always applies.
+            val sameAsShown = sameLiveChannels(liveAdapter.currentList, filtered)
+            val sameAsPending = sameLiveChannels(livePendingList, filtered)
+            if (!wholesale && (sameAsShown || (refreshLiveInPlace && sameAsPending))) {
+                return
+            }
+            livePendingList = filtered
             if (wholesale) liveAdapter.replaceAll(filtered, commit) else liveAdapter.submitList(filtered, commit)
             if (!refreshLiveInPlace) {
                 binding.liveContent.scrollToPosition(if (openTargetIndex > 0) openTargetIndex else 0)

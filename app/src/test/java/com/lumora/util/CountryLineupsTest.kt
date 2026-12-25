@@ -114,6 +114,33 @@ class CountryLineupsTest {
     }
 
     @Test
+    fun `bulk matchAll and lineupSiblings agree with direct matching`() {
+        fun ch(name: String, id: String) = Channel(id = id, name = name, url = "http://x/$id")
+        val channels = listOf(
+            ch("UK: BBC ONE LONDON 4K", "a"),
+            ch("UK: BBC 1 HD", "b"),
+            ch("UK: BBC ONE NI HD", "c"),
+            ch("UK: ITV BE HD", "e"),
+            ch("USA: ESPN HD", "f"),
+            ch("TF1", "g"),
+            ch("Random Channel 9", "h"),
+        )
+        val matches = CountryLineups.matchAll(channels)
+        assertEquals(setOf("a", "b", "c"), matches[UK_BUCKET_ID]?.byIndex?.get(0)?.map { it.id }?.toSet())
+        assertEquals(
+            setOf("a", "b", "c"),
+            CountryLineups.lineupSiblings(matches, "BBC One").map { it.id }.toSet(),
+        )
+        assertEquals(
+            listOf("b"),
+            CountryLineups.lineupSiblings(matches, "BBC One", excludedIds = setOf("a", "c")).map { it.id },
+        )
+        assertTrue(CountryLineups.lineupSiblings(matches, "Random Channel 9").isEmpty())
+        assertEquals(setOf("f"), matches[CountryLineups.USA.bucketId]?.byIndex?.values?.flatten()?.map { it.id }?.toSet())
+        assertEquals(setOf("g"), matches[CountryLineups.FRANCE.bucketId]?.byIndex?.values?.flatten()?.map { it.id }?.toSet())
+    }
+
+    @Test
     fun `locality gate follows the regions setting`() {
         // No filter set = All regions: every country row shows.
         assertTrue(CountryLineups.localityEnabled("UK", emptySet()))

@@ -656,6 +656,16 @@ class MainActivity : AppCompatActivity() {
 
     internal var allChannels = listOf<Channel>()
     internal var liveChannels = listOf<Channel>()
+    /** The last live list handed to [liveAdapter] whose diff may still be in flight. Lets
+     *  applyCategoryFilter skip an identical in-place refresh instead of submitting a second
+     *  list that cancels the first diff's commit callback - which is where the initial Live
+     *  open schedules focus and the preview tune. */
+    internal var livePendingList: List<Channel>? = null
+    /** Country-lineup match results for the current [liveChannels] list: precomputed off the
+     *  main thread in [deriveLiveHalf] so preview/EPG lookups are O(1) instead of scanning
+     *  every live channel per country lineup (the Android 7.1 startup/preview stall). */
+    @Volatile
+    internal var liveLineupCache: LiveLineupCache? = null
     /** The live list indexed by channel id - see [liveChannelsById]. Rebuilt whenever the
      *  list itself is replaced (the list is only ever reassigned, never mutated in place). */
     private var liveChannelsIndex: Pair<List<Channel>, Map<String, Channel>>? = null
@@ -3043,6 +3053,20 @@ class MainActivity : AppCompatActivity() {
             }
             return true
         }
+        // Some TV boxes start a fresh window in touch mode (or a touch/air-mouse tap leaves
+        // it there), with focus parked on the root frame: a plain D-pad press then does
+        // nothing at all, which reads as the app hanging on the first screen. Recover focus
+        // to a real control on the first navigation press of a browse screen. The player,
+        // dialogs and detail screens keep their own key handling untouched.
+        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+            !isPlayerVisible && !isMultiviewVisible &&
+            !isContentDetailVisible && !isPersonDetailVisible &&
+            activeSettingsOverlay == null && activeSearchOverlay == null &&
+            isBrowseFocusRecoveryKey(event.keyCode) &&
+            recoverStuckBrowseFocus()
+        ) {
+            return true
+        }
         // Real-keyboard typing while search is open. The query field is deliberately not
         // focusable (see dialog_search.xml), so nothing else would receive these.
         val onSearchKey = searchKeyHandler
@@ -3135,6 +3159,16 @@ class MainActivity : AppCompatActivity() {
         }
         return super.dispatchKeyEvent(event)
     }
+
+    /** D-pad/select keys that should pull focus off a dead root/touch-mode state. */
+    private fun isBrowseFocusRecoveryKey(keyCode: Int): Boolean = keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN ||
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+        keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+        keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+        keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A
 
     /** DPAD up/down channel-surfs while fullscreen on a live channel, without needing the on-screen controls. */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {

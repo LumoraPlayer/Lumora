@@ -302,13 +302,10 @@ internal fun MainActivity.sameNameGuideCandidates(channelId: String): List<Chann
     // placeholders (filtered at parse) on the rest. Same-entry channels in any
     // country lineup are the same channel for guide purposes, so they lead the
     // fallback search; the name-key join below remains for channels in no lineup.
-    for (bucket in com.lumora.util.CountryLineups.ALL) {
-        val index = bucket.lineup.indexOf(target.name)
-        if (index < 0) continue
-        result += liveChannels.filter {
-            it.id !in alreadyTried && bucket.lineup.indexOf(it.name) == index
-        }
-        if (result.isNotEmpty()) break
+    // Off the precomputed match cache: this used to walk every live channel once per
+    // lineup bucket while resolving a row's guide.
+    liveLineupMatches()?.let { matches ->
+        result += com.lumora.util.CountryLineups.lineupSiblings(matches, target.name, alreadyTried)
     }
     val key = com.lumora.util.normalizeLiveChannelKey(target.name)
     if (key.isNotBlank()) {

@@ -15,6 +15,7 @@ import com.lumora.model.Provider
 import com.lumora.model.ProviderType
 import com.lumora.model.IptvProviderConfig
 import com.lumora.model.MediaServerConfig
+import com.lumora.ui.takeDpadFocus
 import com.lumora.data.IptvProviderStore
 import com.lumora.data.MediaServerStore
 import com.lumora.data.RedditProviderHealth
@@ -596,10 +597,13 @@ internal fun MainActivity.showEmptyState() {
     // Focus a button so the D-pad has somewhere to land - without this nothing is
     // focused and centre-press does nothing. Retried once on the next frame because the
     // very first post can land before the row is laid out (requestFocus then no-ops).
+    // takeDpadFocus also handles touch mode: a panel/box whose window is in touch mode
+    // refuses plain requestFocus on a non-touch-mode-focusable view, leaving focus parked
+    // on the root frame where the D-pad is dead ("stuck on the chooser, can't select").
     fun focusFirstAction(): Boolean {
         val target = binding.emptyChooseProvider.takeIf { it.isShown }
             ?: return false
-        return target.requestFocus()
+        return target.takeDpadFocus()
     }
     binding.emptyState.post { if (!focusFirstAction()) binding.emptyState.post { focusFirstAction() } }
 }

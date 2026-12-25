@@ -154,7 +154,7 @@ internal suspend fun MainActivity.classifyAndShow(preserveUi: Boolean = false) {
                         return@launch
                     }
                     if (activeTab != 0) filmsSeriesDeriveJob?.join()
-                    val categories = buildCategoriesForActiveTab()
+                    val categories = rebuildCategoriesForActiveTab()
                     // Validate the preserved row against the freshly rebuilt categories -
                     // a row whose id no longer exists (provider dropped the group, the
                     // filter hid it) must not keep pointing at nothing. Falls back to the
@@ -404,8 +404,10 @@ internal fun MainActivity.renderLivePartial() {
             val favoriteIds = if (isFavourites) FavoritesStore.getFavoriteChannelIds(this@renderLivePartial) else emptySet()
             val brandIds = selectedBrandChannelIds
             val matchIds = selectedCategoryIds
-            val filteredUnordered = withContext(Dispatchers.Default) {
-                when {
+            // Country bucket ordering + per-entry dedupe mirror applyCategoryFilter - see there.
+            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
+            val filtered = withContext(Dispatchers.Default) {
+                val unordered = when {
                     isRecent -> recentLiveChannels(source)
                     isFavourites -> source.filter { it.id in favoriteIds }
                     brandIds != null && matchIds != null -> source.filter {
@@ -415,16 +417,7 @@ internal fun MainActivity.renderLivePartial() {
                     matchIds == null -> source
                     else -> source.filter { it.filterKey() in matchIds }
                 }
-            }
-            // Country bucket ordering + per-entry dedupe mirror applyCategoryFilter - see there.
-            val countryLineup = CountryLineups.forBucketId(selectedRowId)?.lineup
-            val filtered = if (countryLineup != null) {
-                filteredUnordered
-                    .sortedBy { countryLineup.indexOf(it.name) }
-                    .groupBy { countryLineup.indexOf(it.name) }.values
-                    .map { group -> group.maxByOrNull { liveQualityScore(it.name) } ?: group.first() }
-            } else {
-                filteredUnordered
+                if (countryLineup != null) CountryLineups.orderByLineup(unordered, countryLineup) else unordered
             }
             // A category-grid filter whose matchIds now match no item (a partial merge
             // that hasn't covered the selected category yet) would leave an empty pane -
@@ -435,8 +428,10 @@ internal fun MainActivity.renderLivePartial() {
             } else false
             if (matchIds != null && empty) {
                 selectedCategoryIds = null
+                livePendingList = source
                 liveAdapter.submitList(source)
             } else {
+                livePendingList = filtered
                 liveAdapter.submitList(filtered)
             }
         }
@@ -445,6 +440,29 @@ internal fun MainActivity.renderLivePartial() {
 
 // No hideNonEnglish/hideAdult parameters: both halves read those prefs themselves (the
 // derive-cache fingerprint depends on them), so the arguments were passed in and ignored.
+/** Snapshot pairing a live list with its [CountryLineups.matchAll] result. The source
+ *  reference lets readers reject a stale cache the moment [MainActivity.liveChannels] is
+ *  replaced by another derive. */
+internal class LiveLineupCache(
+    val source: List<Channel>,
+    val matches: Map<String, com.lumora.util.CountryLineups.BucketMatch>,
+)
+
+/** Recomputes the country-lineup match cache for the current [MainActivity.liveChannels].
+ *  Call off the main thread: the derive already runs on Dispatchers.Default. */
+internal fun MainActivity.refreshLiveLineupCache() {
+    val source = liveChannels
+    liveLineupCache = LiveLineupCache(
+        source,
+        if (source.isEmpty()) emptyMap() else com.lumora.util.CountryLineups.matchAll(source),
+    )
+}
+
+/** The lineup matches for the current live list, or null while a new list has not been
+ *  indexed yet. Never computes or scans on the caller's thread. */
+internal fun MainActivity.liveLineupMatches(): Map<String, com.lumora.util.CountryLineups.BucketMatch>? =
+    liveLineupCache?.takeIf { it.source === liveChannels }?.matches
+
 /** Live half of the derive pass: filter + adult-drop + quality-version grouping into
  *  liveChannels/liveVersions. Cheap relative to the films/series half (no shelves), so
  *  it's extracted first and reused by the paint-Live-ASAP path. */
@@ -471,6 +489,7 @@ internal fun MainActivity.deriveLiveHalf(list: List<Channel>) {
     DerivedCache.loadLive(this, fingerprint, list)?.let { snapshot ->
         liveChannels = snapshot.channels
         liveVersions = snapshot.versions
+        refreshLiveLineupCache()
         perf("deriveLiveHalf(cached)", startedAt, "${liveChannels.size} live out")
         return
     }
@@ -504,6 +523,7 @@ internal fun MainActivity.deriveLiveHalf(list: List<Channel>) {
         liveChannels = grouped.withoutBackupOnlyGroups(vers, backupIds)
         liveVersions = vers
     }
+    refreshLiveLineupCache()
     perf(
         "deriveLiveHalf", startedAt,
         "${list.size} in / ${liveChannels.size} live out" +

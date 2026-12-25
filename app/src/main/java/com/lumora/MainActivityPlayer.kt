@@ -1406,15 +1406,14 @@ internal fun MainActivity.liveVersionGroupFor(channel: Channel): List<Channel> {
     // no Versions button and no failover, even though the panel carries the channel
     // half a dozen ways. Widen a size-1 group with its country-lineup siblings - the
     // same canonical entry in any country bucket - quality-ranked like a normal
-    // group. The guide preview calls this per focused row; the lineup index is
-    // memoised per name, so the widening walk is cache hits over the browse list.
-    for (bucket in CountryLineups.ALL) {
-        val siblings = bucket.lineup.siblingsOf(channel.name, liveChannels)
-        if (siblings.size > 1) {
-            return (grouped + siblings)
-                .distinctBy { it.id.ifBlank { it.url } }
-                .sortedByDescending { liveQualityScore(it.name) }
-        }
+    // group. The lookup runs off the precomputed match cache: scanning liveChannels
+    // here froze the preview on the main thread of large catalogues during startup.
+    val matches = liveLineupMatches() ?: return grouped
+    val siblings = CountryLineups.lineupSiblings(matches, channel.name)
+    if (siblings.size > 1) {
+        return (grouped + siblings)
+            .distinctBy { it.id.ifBlank { it.url } }
+            .sortedByDescending { liveQualityScore(it.name) }
     }
     return grouped
 }

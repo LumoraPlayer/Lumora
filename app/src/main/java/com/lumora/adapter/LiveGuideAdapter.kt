@@ -25,6 +25,7 @@ import com.lumora.updatePreviewProgramInfo
 import com.lumora.model.Channel
 import com.lumora.parser.XtreamClient
 import com.lumora.util.PosterLoader
+import com.lumora.ui.takeDpadFocus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -433,7 +434,7 @@ class LiveGuideAdapter(
          *  leaving the guide sitting there unfocused until the user presses something.
          *  Returns whether the request took, so callers that retry until the row is laid
          *  out can tell a miss from a hit. */
-        fun requestChannelFocus(): Boolean = channelInfo.requestFocus()
+        fun requestChannelFocus(): Boolean = channelInfo.takeDpadFocus()
 
         fun bind(channel: Channel) {
             current = channel
