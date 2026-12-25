@@ -4,6 +4,7 @@ package com.lumora.data.update
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.text.Html
 import android.util.Log
 import com.lumora.BaseApplication
 import okhttp3.Request
@@ -33,8 +34,13 @@ class AppUpdateChecker(private val context: Context) {
      * follows a bookmark icon, and an attached file is a download link whose anchor text is
      * the file name.
      */
-    private val GITFLIC_TAG = Regex("""gf-icon-bookmark[^<]*</i>\s*<span class="mr-1">\s*([^<]+?)\s*</span>""")
+    private val GITFLIC_TAG = Regex("""gf-icon-bookmark[^<]*</i>\s*<span[^>]*(?:class="[^"]*mr-1[^"]*"|data-testid="release-tag-name")[^>]*>\s*([^<]+?)\s*</span>""")
     private val GITFLIC_FILE = Regex("""href="(/project/lumora/lumora/release/[0-9a-f-]+/[0-9a-f-]+/download)"[^>]*>\s*([^<]+?)\s*</a>""")
+
+    /** Release tag on a GitHub releases Atom entry. */
+    private val ATOM_RELEASE_TAG = Regex("""/releases/tag/([^"#?<]+)""")
+    private val ATOM_ID_TAG = Regex("""<id>[^<]*?/([^/<]+)</id>""")
+    private val ATOM_ENTRY = Regex("""<entry>[\s\S]*?</entry>""")
 
     /**
      * One of Lumora's homes, with the two reads the updater needs. [tags] is null when the
@@ -172,7 +178,10 @@ class AppUpdateChecker(private val context: Context) {
         return best
     }
 
-    private fun fetchLatestRelease(repo: String): LatestRelease? = try {
+    private fun fetchLatestRelease(repo: String): LatestRelease? =
+        fetchLatestReleaseFromApi(repo) ?: fetchLatestGitHubAtomRelease(repo)
+
+    private fun fetchLatestReleaseFromApi(repo: String): LatestRelease? = try {
         val url = "https://api.github.com/repos/$repo/releases/latest"
         val request = Request.Builder().url(url)
             .header("Accept", "application/vnd.github.v3+json")
@@ -215,6 +224,79 @@ class AppUpdateChecker(private val context: Context) {
         Log.w(TAG, "Update check failed ($repo): ${e.message}")
         null
     }
+
+    /**
+     * GitHub fallback when the REST API is rate-limited (HTTP 403/429): releases.atom is
+     * served by the web host with no API quota and carries the newest release's tag, notes
+     * and page link. The APK asset name is fixed by the release workflow, so its link is
+     * derived from the tag.
+     */
+    private fun fetchLatestGitHubAtomRelease(repo: String): LatestRelease? {
+        return try {
+            val feed = fetchGitHubAtomFeed(repo, "GitHub Atom") ?: return null
+            val entry = ATOM_ENTRY.find(feed)?.value ?: return null
+            val rawTag = atomEntryTag(entry) ?: return null
+            val tag = rawTag.removePrefix("v")
+            if (tag.isEmpty()) return null
+            val contentHtml = Regex("""<content[^>]*>([\s\S]*?)</content>""")
+                .find(entry)?.groupValues?.get(1)
+            val notes = contentHtml?.let {
+                Html.fromHtml(unescapeXml(it), Html.FROM_HTML_MODE_LEGACY).toString().trim()
+            }.orEmpty()
+            LatestRelease(
+                tag = tag,
+                releaseNotes = notes,
+                downloadUrl = "https://github.com/$repo/releases/download/$rawTag/Lumora.apk"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "GitHub Atom update check failed ($repo): ${e.message}")
+            null
+        }
+    }
+
+    private fun readReleaseTagsFromAtom(repo: String): List<String>? {
+        return try {
+            val feed = fetchGitHubAtomFeed(repo, "GitHub Atom tag list") ?: return null
+            val tags = ATOM_ENTRY.findAll(feed).mapNotNull { entry ->
+                atomEntryTag(entry.value)?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+            }.toList()
+            tags.ifEmpty { null }
+        } catch (e: Exception) {
+            Log.w(TAG, "GitHub Atom tag list failed ($repo): ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchGitHubAtomFeed(repo: String, label: String): String? = try {
+        val request = Request.Builder()
+            .url("https://github.com/$repo/releases.atom")
+            .header("Accept", "application/atom+xml")
+            .header("User-Agent", "Lumora/2.0")
+            .build()
+        BaseApplication.instance.okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                Log.w(TAG, "$label ($repo): HTTP ${response.code}")
+                null
+            } else {
+                response.body?.string()
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "$label failed ($repo): ${e.message}")
+        null
+    }
+
+    private fun atomEntryTag(entry: String): String? =
+        ATOM_RELEASE_TAG.find(entry)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+            ?: ATOM_ID_TAG.find(entry)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+
+    private fun unescapeXml(text: String): String = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 
     /** The GitLab home's newest release; null when it has none or can't be read. */
     private fun fetchLatestGitLabRelease(): LatestRelease? = try {
@@ -354,7 +436,10 @@ class AppUpdateChecker(private val context: Context) {
     }
 
     /** One repository's release tags, newest-first as GitHub returns them; null if unreadable. */
-    private fun readReleaseTags(repo: String): List<String>? = try {
+    private fun readReleaseTags(repo: String): List<String>? =
+        readReleaseTagsFromApi(repo) ?: readReleaseTagsFromAtom(repo)
+
+    private fun readReleaseTagsFromApi(repo: String): List<String>? = try {
         val url = "https://api.github.com/repos/$repo/releases?per_page=100"
         val request = Request.Builder().url(url)
             .header("Accept", "application/vnd.github.v3+json")
