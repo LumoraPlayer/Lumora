@@ -898,6 +898,7 @@ internal fun MainActivity.showPlayerFor(
     hideCatalogIngestForPlayback()
     binding.mainContent.visibility = View.GONE
     binding.playerLayout.visibility = View.VISIBLE
+    setPlayerSystemBarsHidden(true)
     binding.playerLayout.keepScreenOn = true
     // Every new video starts unzoomed - a pinch-zoom from a previous session must not
     // carry over into the next title.
@@ -3128,7 +3129,7 @@ internal fun MainActivity.saveCurrentPlaybackPosition() {
     }
 }
 
-internal fun MainActivity.hidePlayer(restorePreview: Boolean = true) {
+internal fun MainActivity.hidePlayer(restorePreview: Boolean = true, restoreSystemBars: Boolean = true) {
     // The player no longer owns the screen: scraper-owned UI (the Cloudflare challenge bypass)
     // may surface again for fetches that are still running.
     com.lumora.scraper.ScraperApp.setPlayerActive(false)
@@ -3171,6 +3172,7 @@ internal fun MainActivity.hidePlayer(restorePreview: Boolean = true) {
     binding.playerLayout.visibility = View.GONE
     binding.mainContent.visibility = View.VISIBLE
     binding.playerLayout.keepScreenOn = false
+    if (restoreSystemBars) setPlayerSystemBarsHidden(false)
     // The card only stepped aside for playback. If its catalogue load is still running,
     // bring the narration back - without taking focus from the screen the player returned to.
     renderCatalogIngest(takeFocus = false)

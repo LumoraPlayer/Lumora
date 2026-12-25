@@ -210,7 +210,7 @@ internal fun MainActivity.multiviewLimitDisplay(): String {
  */
 internal fun MainActivity.openMultiview(startChannel: Channel) {
     if (isMultiviewVisible || isMultiviewAddMode || startChannel.mediaType != MediaType.LIVE) return
-    if (isPlayerVisible) hidePlayer(restorePreview = false) else releaseLivePreview()
+    if (isPlayerVisible) hidePlayer(restorePreview = false, restoreSystemBars = false) else releaseLivePreview()
     com.lumora.diagnostics.SessionLog.event("multiview", "open with ${startChannel.name}")
     returnToMultiviewGrid(addChannel = startChannel)
 }
@@ -235,6 +235,7 @@ internal fun MainActivity.returnToMultiviewGrid(addChannel: Channel?) {
     hideCatalogIngestForPlayback()
     binding.mainContent.visibility = View.GONE
     binding.playerLayout.visibility = View.VISIBLE
+    setPlayerSystemBarsHidden(true)
     binding.playerLayout.keepScreenOn = true
     binding.controlsOverlay.visibility = View.GONE
     // The single-video chrome retreats; the grid has its own bar and per-pane badges.

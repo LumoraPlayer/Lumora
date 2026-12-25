@@ -16,7 +16,9 @@ import androidx.car.app.connection.CarConnection
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.os.Build
 import android.util.Rational
 import android.content.Context
@@ -2335,6 +2337,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * Hides the system status and navigation bars while the fullscreen player (or the
+     * multiview grid) owns the screen, and restores them for browsing.
+     *
+     * On phones and tablets the bars used to stay over the video because the app never
+     * asked for immersive mode; the video stage is already laid out edge-to-edge behind
+     * them and [applySystemBarInsets] pads it by the live insets, so once they go the
+     * picture fills the screen and the controls stay clear of a display cutout. The
+     * transient-swipe behaviour (sticky immersive, mapped through the compat controller on
+     * API 25-29 too) lets an edge swipe bring the bars back briefly without leaving them up.
+     *
+     * The projected car display is left alone: its system bar is the host's exit/menu strip
+     * and the car path already pads the video stage clear of it.
+     */
+    internal fun setPlayerSystemBarsHidden(hidden: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (hidden && !isOnCarDisplay()) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else if (!hidden) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    /**
      * Insets the app's chrome and the video stage out from under the system bars.
      *
      * With targetSdk 36 the window is laid out edge-to-edge on Android 15+, so without this
@@ -2424,6 +2451,18 @@ class MainActivity : AppCompatActivity() {
         // callback having been resumed yet; a resume is a cheap second chance to drain the
         // tracker outbox.
         flushTrackerOutbox()
+        // Returning from the background, PiP or a full-screen system surface can bring the
+        // bars back on Android's side; a fullscreen player still owns the screen.
+        if (isPlayerVisible && !isInPictureInPictureMode) setPlayerSystemBarsHidden(true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Also runs when a dialog over the player closes or the notification shade is
+        // dismissed: the player window gets focus back and must re-claim the whole screen.
+        if (hasFocus && isPlayerVisible && !isInPictureInPictureMode) {
+            setPlayerSystemBarsHidden(true)
+        }
     }
 
     /**
@@ -2521,6 +2560,7 @@ class MainActivity : AppCompatActivity() {
             binding.controlsOverlay.visibility = View.GONE
         } else if (isPlayerVisible) {
             showControls()
+            setPlayerSystemBarsHidden(true)
         }
     }
 
@@ -2564,6 +2604,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         applyPlayerControlLayout()
+        // Rotation rebuilds the window and can re-show the system bars over the player.
+        if (isPlayerVisible && !isInPictureInPictureMode) setPlayerSystemBarsHidden(true)
         if (isTv) return
         if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
             portraitSidebarExpanded = false
