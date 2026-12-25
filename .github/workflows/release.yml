@@ -26,6 +26,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history: the GitLab publish step pushes the release tag from this checkout,
+          # and GitLab rejects a shallow clone's tag push with "shallow update not allowed"
+          # when the tag's commit is not on the mirror yet.
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
