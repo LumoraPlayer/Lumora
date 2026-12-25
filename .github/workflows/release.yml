@@ -162,6 +162,19 @@ jobs:
           TMP=$(mktemp -d)
           trap 'rm -rf "$TMP"' EXIT
 
+          # The release is hung on the tag, so make sure the GitLab home actually has it
+          # before the release POST. A tag push that only reached GitHub used to fail the
+          # create with "Target <sha> is invalid" after the APK had already uploaded.
+          # The token is redacted from the error, since git echoes the remote URL.
+          ERR="$TMP/push.err"
+          if ! GIT_TERMINAL_PROMPT=0 git push \
+               "https://oauth2:${GITLAB_TOKEN}@gitlab.com/LumoraPlayer/Lumora.git" \
+               "refs/tags/$GITHUB_REF_NAME" 2>"$ERR"; then
+            ERR_TEXT=$(cat "$ERR")
+            echo "GitLab tag push failed: ${ERR_TEXT//$GITLAB_TOKEN/***}" >&2
+            exit 1
+          fi
+
           # Every call reports the status and GitLab's own error body before failing. The
           # old `curl -sf` swallowed both, so a rejected release POST read as a bare
           # "exit code 22" with no way to tell which call failed or why.
