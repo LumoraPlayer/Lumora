@@ -362,10 +362,13 @@ object XmltvParser {
             head[3] == 0x58.toByte() && head[4] == 0x5A.toByte() && head[5] == 0x00.toByte()
         return when {
             isGzip -> java.util.zip.GZIPInputStream(markBuffer, 64 * 1024)
-            // 64 MiB decoder memory limit (the constructor takes KiB): a guide is read on TV
+            // 128 MiB decoder memory limit (the constructor takes KiB): a guide is read on TV
             // sticks, and the limit keeps a malformed or hostile .xz header from asking for a
-            // dictionary bigger than the device can allocate.
-            isXz -> org.tukaani.xz.XZInputStream(markBuffer, 64 * 1024)
+            // dictionary bigger than the device can allocate. It has to stay above 64 MiB:
+            // M3UPT's guides use a 64 MiB LZMA2 dictionary, and the decoder needs its own
+            // overhead on top of the dictionary (65640 KiB for that stream), so a 64 MiB
+            // cap rejected every M3UPT feed before decoding a single byte.
+            isXz -> org.tukaani.xz.XZInputStream(markBuffer, 128 * 1024)
             else -> markBuffer
         }
     }

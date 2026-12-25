@@ -48,6 +48,18 @@ class XmltvCompressionTest {
     }
 
     @Test
+    fun `xz body using a 64 MiB dictionary is decompressed`() {
+        // M3UPT's epg-*.xml.xz feeds use a 64 MiB LZMA2 dictionary (preset 9). The decoder
+        // reports 65640 KiB needed for them, so the old 65536 KiB cap rejected the stream
+        // with "Invalid stream or encoding" before reading it. Pre-compressed at preset 9
+        // (encoding one in-process would need ~674 MB of match-finder memory).
+        val body = java.util.Base64.getDecoder().decode(
+            "/Td6WFoAAATm1rRGAgAhARwAAAAQz1jMAQAuPD94bWwgdmVyc2lvbj0iMS4wIj8+PHR2PjxjaGFubmVsIGlkPSJhIi8+PC90dj4AAH/+nQbx9e2RAAFHL7BRbzQftvN9AQAAAAAEWVo="
+        )
+        assertArrayEquals(xml, decompress(body))
+    }
+
+    @Test
     fun `short body is returned whole after sniffing`() {
         val short = byteArrayOf(0x3C, 0x74, 0x76)
         assertEquals(3, decompress(short).size)
