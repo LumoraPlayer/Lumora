@@ -60,6 +60,62 @@ class VideoAspectFrameLayoutTest {
     }
 
     @Test
+    fun croppedUhdScopeWithBrokenSubOneParKeepsItsRawAspect() {
+        // 3840x1634 scope frame with the bogus crop-factor PAR (1634/2160) some remuxes
+        // carry: trusting it would turn a 2.35:1 film into 16:9 and defeat every mode.
+        val ratio = videoDisplayAspectRatio(
+            width = 3840,
+            height = 1634,
+            pixelWidthHeightRatio = 1634f / 2160f,
+            unappliedRotationDegrees = 0,
+        )
+        assertEquals(3840f / 1634f, ratio, 1e-4f)
+    }
+
+    @Test
+    fun sdAnamorphicSubOneParIsStillApplied() {
+        // 720x480 4:3 NTSC uses a sub-1 pixel ratio; SD frames must keep it.
+        val ratio = videoDisplayAspectRatio(
+            width = 720,
+            height = 480,
+            pixelWidthHeightRatio = 8f / 9f,
+            unappliedRotationDegrees = 0,
+        )
+        assertEquals(4f / 3f, ratio, 1e-4f)
+    }
+
+    @Test
+    fun hdvAnamorphicParAboveOneIsStillApplied() {
+        val ratio = videoDisplayAspectRatio(
+            width = 1440,
+            height = 1080,
+            pixelWidthHeightRatio = 4f / 3f,
+            unappliedRotationDegrees = 0,
+        )
+        assertEquals(16f / 9f, ratio, 1e-4f)
+    }
+
+    @Test
+    fun rotatedAndInvalidParAreHandled() {
+        assertEquals(
+            1080f / 1920f,
+            videoDisplayAspectRatio(1920, 1080, 1f, unappliedRotationDegrees = 90),
+            1e-5f,
+        )
+        assertEquals(
+            1280f / 720f,
+            videoDisplayAspectRatio(1280, 720, Float.NaN, unappliedRotationDegrees = 0),
+            1e-5f,
+        )
+        assertEquals(
+            1280f / 720f,
+            videoDisplayAspectRatio(1280, 720, 0f, unappliedRotationDegrees = 0),
+            1e-5f,
+        )
+        assertEquals(0f, videoDisplayAspectRatio(0, 720, 1f, 0))
+    }
+
+    @Test
     fun unknownOrInvalidAspectFallsBackToTheWholeBox() {
         for (ratio in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
             val size = videoChildSize(1280, 640, ratio, Mode.FIT)

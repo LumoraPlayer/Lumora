@@ -607,7 +607,12 @@ internal fun MainActivity.setupPlayerControls() {
             val rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
             val w = if (rotated) videoSize.height else videoSize.width
             val h = if (rotated) videoSize.width else videoSize.height
-            binding.playerAspectContainer.videoAspectRatio = (w * videoSize.pixelWidthHeightRatio) / h
+            binding.playerAspectContainer.videoAspectRatio = com.lumora.player.videoDisplayAspectRatio(
+                videoSize.width,
+                videoSize.height,
+                videoSize.pixelWidthHeightRatio,
+                videoSize.unappliedRotationDegrees,
+            )
             lastVideoWidth = w
             lastVideoHeight = h
             currentStreamVideoHeight = h
@@ -750,6 +755,7 @@ private fun MainActivity.hasGooglePlayServices(): Boolean = runCatching {
 
 // ── Aspect ratio / zoom ─────────────────────────
 
+/** The saved aspect mode. FIT is the default whenever no valid mode has been stored. */
 internal fun MainActivity.loadSavedAspectMode(): VideoAspectFrameLayout.Mode =
     runCatching { VideoAspectFrameLayout.Mode.valueOf(prefs.getString(PREF_ASPECT_MODE, null) ?: "") }
         .getOrDefault(VideoAspectFrameLayout.Mode.FIT)

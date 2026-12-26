@@ -72,8 +72,40 @@ class VideoAspectFrameLayout @JvmOverloads constructor(
     }
 }
 
-/** Pixel size of the video child inside a [containerWidth] x [containerHeight] content box. */
+/**
+ * Pixel size of the video child inside a [containerWidth] x [containerHeight] content box.
+ * Unknown/zero aspect ratios fall back to the full box.
+ */
 internal data class VideoChildSize(val width: Int, val height: Int)
+
+/**
+ * Display aspect ratio (width / height) of a reported video frame, guarding against the
+ * broken anamorphic metadata some cropped UHD/HD copies carry.
+ *
+ * Most frames use square pixels, and SD/HDV anamorphic streams need their pixel ratio
+ * applied (720x480 4:3 has a sub-1 ratio; 1440x1080 HDV widens with a ratio above 1).
+ * But a 3840x2160 scope film cropped to 3840x1634 is sometimes remuxed with the crop
+ * factor (1634/2160 = 0.756) written into the stream as its sample aspect ratio. Applying
+ * it squeezes the 2.35:1 picture into 16:9, so on a 16:9 TV FIT, ZOOM and STRETCH all
+ * compute the same full-screen box (and the picture is distorted). Square-pixel HD/UHD
+ * frames are 1920+ wide; a sub-1 pixel ratio there is rejected so the raw frame aspect is
+ * used instead.
+ */
+internal fun videoDisplayAspectRatio(
+    width: Int,
+    height: Int,
+    pixelWidthHeightRatio: Float,
+    unappliedRotationDegrees: Int,
+): Float {
+    if (width <= 0 || height <= 0) return 0f
+    val rotated = unappliedRotationDegrees == 90 || unappliedRotationDegrees == 270
+    val w = if (rotated) height else width
+    val h = if (rotated) width else height
+    var pixelRatio = pixelWidthHeightRatio
+    if (!pixelRatio.isFinite() || pixelRatio <= 0f) pixelRatio = 1f
+    if (w >= 1920 && pixelRatio < 1f) pixelRatio = 1f
+    return w * pixelRatio / h
+}
 
 /**
  * Pure sizing rule used by [VideoAspectFrameLayout], kept separate so the mode matrix can be

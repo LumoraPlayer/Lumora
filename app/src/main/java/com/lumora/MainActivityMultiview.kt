@@ -649,10 +649,13 @@ internal fun MainActivity.multiviewPaneListener(pane: MultiviewPane): Player.Lis
 
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
             if (videoSize.width <= 0 || videoSize.height <= 0) return
-            val rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
-            val w = if (rotated) videoSize.height else videoSize.width
-            val h = if (rotated) videoSize.width else videoSize.height
-            pane.aspect.videoAspectRatio = (w * videoSize.pixelWidthHeightRatio) / h
+            val ratio = com.lumora.player.videoDisplayAspectRatio(
+                videoSize.width,
+                videoSize.height,
+                videoSize.pixelWidthHeightRatio,
+                videoSize.unappliedRotationDegrees,
+            )
+            if (ratio > 0f) pane.aspect.videoAspectRatio = ratio
         }
     }
 
