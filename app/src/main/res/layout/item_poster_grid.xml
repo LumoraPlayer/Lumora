@@ -16,7 +16,7 @@
          surface colour around every poster. The rounded frame is still the image's
          clip/placeholder; the focus ring is drawn over the picture by the root's
          foreground. -->
-    <FrameLayout
+    <com.lumora.ui.PosterFrameLayout
         android:id="@+id/itemPosterFrame"
         android:layout_width="match_parent"
         android:layout_height="@dimen/poster_image_height"
@@ -120,5 +120,5 @@
                 app:outlineColor="@color/poster_title_outline"
                 app:outlineWidth="@dimen/poster_title_outline_width" />
         </LinearLayout>
-    </FrameLayout>
+    </com.lumora.ui.PosterFrameLayout>
 </FrameLayout>

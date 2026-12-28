@@ -43,10 +43,23 @@
     <dimen name="tab_padding_vertical">10dp</dimen>
     <dimen name="tab_text">12sp</dimen>
 
-    <!-- With the sidebar taking 140dp of a 360dp screen, the 128dp default column width
-         yields a single poster per row. A narrower minimum gets two. -->
-    <dimen name="poster_grid_min_column_width">83dp</dimen>
-    <dimen name="poster_image_height">115dp</dimen>
+    <!-- With the sidebar hidden on a portrait phone the old 83dp minimum squeezed four
+         poster columns onto a 360-411dp screen (and four uppercase-ish captions into cards
+         with no room to read them). 108dp yields three comfortable columns at those widths,
+         two on a narrow 320dp phone, and still two beside the expanded category menu. -->
+    <dimen name="poster_grid_min_column_width">108dp</dimen>
+    <!-- Fallback only - PosterGridAdapter switches the portrait phone grid to a live 2:3
+         aspect ratio (PosterFrameLayout), so this is the first-measure value before bind. -->
+    <dimen name="poster_image_height">150dp</dimen>
+
+    <!-- Portrait shelf cards were 86dp wide, so four sat side by side and a long caption
+         with its episode suffix wrapped to three lines over most of the artwork. Wider 2:3
+         cards show three plus a peek of the next one on typical phone widths, and two
+         lines of a slightly smaller caption stay readable over the lower edge. -->
+    <dimen name="shelf_poster_width">96dp</dimen>
+    <dimen name="shelf_poster_image_height">144dp</dimen>
+    <dimen name="poster_title_text">10sp</dimen>
+    <dimen name="poster_title_text_min">9sp</dimen>
 
     <!-- Search overlay, portrait phones: the default 40dp phone-tier keys are under the
          48dp touch-target floor, and with the portrait layout stacking the keyboard

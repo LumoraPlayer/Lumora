@@ -36,6 +36,8 @@ import com.lumora.data.PublicPlaylistCatalog
 import com.lumora.pairing.QrPairingManager
 import com.lumora.player.PlayerManager
 import com.lumora.ui.KeyboardLanguages
+import com.lumora.ui.firstFocusableControl
+import com.lumora.ui.takeDpadFocus
 import com.lumora.util.normalizeServerUrl
 import com.lumora.util.isLocalFileUrl
 import com.lumora.util.duplicateProviderIds
@@ -880,8 +882,12 @@ internal fun MainActivity.twoLineSettingsText(title: String, subtitle: String): 
  */
 internal fun LinearLayout.addSettingsRowGroup(rows: List<View>) {
     if (rows.isEmpty()) return
-    if (rows.size == 1) {
-        addView(rows.first())
+    // Portrait phone panes are ~310-360dp wide: half-width cards have to share that after
+    // the pane padding, checkbox/gutter and gap, which crushed labels to two or three
+    // letters per line ("Sim ple mod e"). Stack those groups full-width instead; wider
+    // windows (landscape phones, tablets, TV) keep the side-by-side columns.
+    if (rows.size == 1 || context.resources.configuration.screenWidthDp < 540) {
+        rows.forEach { addView(it) }
         return
     }
     // A wider gap than the row spacing: the focused card scales to 1.06, so ~3% of its width
@@ -932,6 +938,55 @@ internal fun LinearLayout.addSettingsRowGroup(rows: List<View>) {
 
 internal fun LinearLayout.addSettingsRowPair(first: View, second: View) =
     addSettingsRowGroup(listOf(first, second))
+
+/**
+ * Reflows the provider type cards onto two-per-row lines on portrait phones. The XML rows
+ * fit three IPTV cards, four media-server cards and two share cards across the pane on a
+ * wide screen, but at ~300dp each card lost its captions to an ellipsis. The cards keep
+ * their ids, listeners and focus order; only their row containers are rebuilt. Wider
+ * windows are left untouched.
+ */
+private fun MainActivity.reflowSettingsTypeRows(dialogView: View) {
+    if (resources.configuration.screenWidthDp >= 540) return
+    val gap = resources.getDimensionPixelSize(R.dimen.settings_gap_s)
+    for (rowId in listOf(
+        R.id.settingsTypeRowIptv,
+        R.id.settingsTypeRowServers,
+        R.id.settingsTypeRowShares
+    )) {
+        val row = dialogView.findViewById<LinearLayout>(rowId) ?: continue
+        val cards = (0 until row.childCount).map { row.getChildAt(it) }
+        if (cards.isEmpty()) continue
+        row.removeAllViews()
+        cards.chunked(2).forEachIndexed { lineIndex, pair ->
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+                clipChildren = false
+                clipToPadding = false
+            }
+            pair.forEachIndexed { index, card ->
+                card.layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    if (index == 0 && pair.size > 1) marginEnd = gap
+                }
+                line.addView(card)
+            }
+            row.addView(
+                line,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (lineIndex > 0) topMargin = gap
+                }
+            )
+        }
+    }
+}
 
 internal fun MainActivity.dubCheckBoxRow(title: String, subtitle: String, key: String, default: Boolean = false, onToggle: ((Boolean) -> Unit)? = null): CheckBox {
     val checkBox = CheckBox(this)
@@ -1091,11 +1146,38 @@ internal fun MainActivity.applySettingsRailVisibility(root: View? = null) {
     // so it passes its dialogView in explicitly. Without the parameter the open-time call
     // hit the null overlay and returned, and the rail only ever collapsed on rotation.
     val view = root ?: activeSettingsOverlay?.view ?: return
+    val portrait = isPortraitPhone()
     val collapsed = isSettingsRailCollapsed()
-    view.findViewById<View>(R.id.settingsNavRail).visibility = if (collapsed) View.GONE else View.VISIBLE
-    view.findViewById<View>(R.id.settingsNavDivider).visibility = if (collapsed) View.GONE else View.VISIBLE
-    view.findViewById<View>(R.id.settingsExpandRailButton).visibility = if (collapsed) View.VISIBLE else View.GONE
+    val rail = view.findViewById<View>(R.id.settingsNavRail)
+    val divider = view.findViewById<View>(R.id.settingsNavDivider)
     val contentScroll = view.findViewById<View>(R.id.settingsContentScroll)
+    if (portrait) {
+        // On a portrait phone an expanded rail is a full-width section menu that replaces
+        // the pane. Side by side it took 168dp of a 360-411dp screen and squeezed cards and
+        // captions down to a couple of characters per line; now choosing a section closes
+        // the menu and shows that pane full-width.
+        (rail.layoutParams as? LinearLayout.LayoutParams)?.apply {
+            if (width != ViewGroup.LayoutParams.MATCH_PARENT) {
+                width = ViewGroup.LayoutParams.MATCH_PARENT
+                rail.layoutParams = this
+            }
+        }
+        rail.visibility = if (collapsed) View.GONE else View.VISIBLE
+        divider.visibility = View.GONE
+        contentScroll.visibility = if (collapsed) View.VISIBLE else View.GONE
+    } else {
+        (rail.layoutParams as? LinearLayout.LayoutParams)?.apply {
+            val expected = resources.getDimensionPixelSize(R.dimen.settings_nav_rail_width)
+            if (width != expected) {
+                width = expected
+                rail.layoutParams = this
+            }
+        }
+        rail.visibility = if (collapsed) View.GONE else View.VISIBLE
+        divider.visibility = if (collapsed) View.GONE else View.VISIBLE
+        contentScroll.visibility = View.VISIBLE
+    }
+    view.findViewById<View>(R.id.settingsExpandRailButton).visibility = if (collapsed) View.VISIBLE else View.GONE
     val reservePx = (56 * resources.displayMetrics.density).toInt()
     contentScroll.setPadding(
         contentScroll.paddingLeft,
@@ -1261,6 +1343,9 @@ internal fun MainActivity.showProviderSettings() {
     // visit is not carried into this one.
     if (isPortraitPhone()) portraitSettingsRailExpanded = false
     val dialogView = layoutInflater.inflate(R.layout.activity_settings, null)
+    // Portrait phones wrap the provider type cards in two columns instead of squeezing
+    // three/four across the pane.
+    reflowSettingsTypeRows(dialogView)
     // Deliberately no width cap here. Settings used to be pinned to 660dp and centred on
     // TV, which left a wide band of the tab background down both sides - it read as a
     // floating pop-out rather than a screen, and squeezed the two-pane layout (nav rail
@@ -3096,9 +3181,9 @@ internal fun MainActivity.showProviderSettings() {
     val localityBoxes = LinkedHashMap<String, CheckBox>()
 
     // Countries are 50+ short rows; one per line spent the whole pane on them and scrolled for
-    // the ones people actually tick. Three per row keeps every label whole at this pane width.
-    // A section header always starts a fresh row.
-    val localityColumns = 3
+    // the ones people actually tick. Three per row keeps every label whole at the wider pane;
+    // a portrait phone has room for two. A section header always starts a fresh row.
+    val localityColumns = if (resources.configuration.screenWidthDp < 540) 2 else 3
     val localityGap = resources.getDimensionPixelSize(R.dimen.settings_column_gap)
     var localityRowContainer: LinearLayout? = null
     var localityRowUsed = 0
@@ -3526,6 +3611,7 @@ internal fun MainActivity.showProviderSettings() {
     var refreshStorageSummary: (() -> Unit)? = null
     fun selectSection(index: Int) {
         activeSection = index
+        val leavingPortraitMenu = isPortraitPhone() && portraitSettingsRailExpanded
         navRows.forEachIndexed { i, (row, pane) ->
             row.isSelected = i == index
             pane.visibility = if (i == index) View.VISIBLE else View.GONE
@@ -3543,6 +3629,11 @@ internal fun MainActivity.showProviderSettings() {
         // rail's own listener, which opens either the list or a specific plugin's page.
         openPluginId = null
         dialogView.findViewById<View>(R.id.panePluginDetail)?.visibility = View.GONE
+        if (leavingPortraitMenu) {
+            // Picking a section from the full-width portrait menu returns to that pane.
+            portraitSettingsRailExpanded = false
+            applySettingsRailVisibility(dialogView)
+        }
         // Reachable from code, not just a rail click (e.g. the nav rail's plugin dropdown
         // opening a plugin's page, or the first-run chooser landing on Providers) - without
         // this the D-pad's focus is left on whatever view triggered the jump, which has
@@ -3550,7 +3641,12 @@ internal fun MainActivity.showProviderSettings() {
         // focused and the remote stuck.
         // With the rail collapsed the row is gone - leave focus where it is (the expand
         // pill) rather than requesting focus on a GONE view, which silently does nothing.
-        if (!isSettingsRailCollapsed()) navRows[index].first.requestFocus()
+        if (!isSettingsRailCollapsed()) {
+            navRows[index].first.requestFocus()
+        } else if (leavingPortraitMenu) {
+            val pane = navRows[index].second
+            pane.post { firstFocusableControl(pane)?.takeDpadFocus() }
+        }
     }
     navRows.forEachIndexed { i, (row, _) -> row.setOnClickListener { selectSection(i) } }
 

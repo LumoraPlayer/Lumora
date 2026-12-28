@@ -231,13 +231,11 @@
                     android:fillViewport="true"
                     android:scrollbars="none">
 
-        <!-- FlowRow, not LinearLayout: on a portrait phone the tabs are ~600dp of content
-             inside the narrow window left after the brand, utilities and clock, so as one line
-             everything past the second tab could only be reached by dragging the scroller
-             through several screens. FlowRow.wrap is turned on for portrait phones only (see
-             applyChromeWrap()) and breaks them onto a second line at full label width; on TV
-             and in landscape wrap stays off and this lays out exactly as the LinearLayout
-             did - one line, natural widths, scrolled by the parent. -->
+        <!-- FlowRow, not LinearLayout: on a portrait phone the compact pills still exceed
+             the narrow window left after the utilities, and FlowRow keeps the strip on one
+             line at natural widths (wrap stays off - wrapping inside the HorizontalScrollView
+             grew the bar into a two-row block). On TV and in landscape this lays out exactly
+             as the LinearLayout did - one line, natural widths, scrolled by the parent. -->
         <com.lumora.ui.FlowRow
             android:id="@+id/tabBarRow"
             android:layout_width="wrap_content"
@@ -1225,6 +1223,7 @@
                 android:visibility="gone" />
 
             <FrameLayout
+                android:tag="categoryContentPane"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1">

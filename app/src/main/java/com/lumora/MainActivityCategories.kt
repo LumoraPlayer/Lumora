@@ -41,6 +41,7 @@ import com.lumora.util.cleanLiveCategoryLabel
 import com.lumora.util.cleanVodCategoryLabel
 import com.lumora.util.isAdultCategory
 import kotlinx.coroutines.*
+import kotlin.math.roundToInt
 
 // ── Category rail, tabs & side-menu drill-down ──
 //
@@ -663,16 +664,16 @@ private fun MainActivity.applyTabContentColors(tab: View, focused: Boolean = tab
 
 /** Reshapes the top chrome row (six tabs + Search + Settings/Refresh) for a portrait phone.
  *
- *  Two things happen together, and neither is enough alone. The row wraps onto further lines
- *  instead of scrolling: laid out as one line those nine items are ~800dp of content inside the
- *  ~260dp the scroller gets once the brand and the clock have taken their share, so everything
- *  past the second tab could only be reached by dragging sideways through three screens. And
- *  each pill goes compact - icon above the label rather than beside it, smaller text, tighter
- *  padding - which roughly halves a pill's width and is what lands the row on two lines instead
- *  of three. No label is shortened or ellipsised in either mode: it is the row that breaks.
+ *  Portrait phones keep the pills compact (icon over label, smaller text, tighter padding)
+ *  so more destinations fit inside the scroller, but the row itself stays one horizontally
+ *  scrolling line. Wrapping the pills onto further lines inside the scroller made the bar
+ *  grow into a two-row block and left the pinned utility cluster floating in the middle of
+ *  it; a single scrollable line keeps the bar height fixed and the utilities aligned with
+ *  the pills. No label is shortened or ellipsised: it is the strip that scrolls sideways,
+ *  and the selected pill is scrolled into view.
  *
- *  TV and landscape are untouched - wrap off, pills back to their XML metrics, one scrolling
- *  line exactly as before.
+ *  TV and landscape are untouched - wrap stays off, pills back to their XML metrics, one
+ *  scrolling line exactly as before.
  *
  *  Re-applied on rotate rather than read from a values-port qualifier: the Activity declares
  *  configChanges and never re-inflates, so orientation-qualified resources resolved at inflate
@@ -689,9 +690,12 @@ internal fun MainActivity.applyChromeWrap() {
         if (portrait) R.dimen.tab_label_compact_gap else R.dimen.tab_label_gap
     )
     val textSize = resources.getDimension(if (portrait) R.dimen.tab_text_compact else R.dimen.tab_text)
+    val pillMin = if (portrait) resources.getDimensionPixelSize(R.dimen.tab_compact_min_size) else 0
 
     for ((pill, labelHolderId, labelId) in chromeLabelPills()) {
         pill.setPaddingRelative(padH, padV, padH, padV)
+        pill.minimumWidth = pillMin
+        pill.minimumHeight = pillMin
         // Child 0 of a pill is the icon+label group; child 1 is the selection indicator.
         val group = (pill as ViewGroup).getChildAt(0) as LinearLayout
         group.orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -708,11 +712,32 @@ internal fun MainActivity.applyChromeWrap() {
         pill.findViewById<TextView>(labelId).setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
     }
 
+    // Keep the Live TV caret from eating a third of its pill's width on a phone.
+    (binding.tabLiveChevron.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+        val size = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            if (portrait) 14f else 20f,
+            resources.displayMetrics
+        ).roundToInt()
+        val gap = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            if (portrait) 2f else 6f,
+            resources.displayMetrics
+        ).roundToInt()
+        if (lp.width != size || lp.height != size || lp.marginStart != gap) {
+            lp.width = size
+            lp.height = size
+            lp.marginStart = gap
+            binding.tabLiveChevron.layoutParams = lp
+        }
+    }
+
     // Settings/Refresh keep their own (icon-only) horizontal padding - see chrome_button_padding_h
     // - but take the pills' vertical padding so the whole row still reads as one band.
     val buttonPadH = resources.getDimensionPixelSize(R.dimen.chrome_button_padding_h)
     binding.btnSettings.setPaddingRelative(buttonPadH, padV, buttonPadH, padV)
     binding.btnRefresh.setPaddingRelative(buttonPadH, padV, buttonPadH, padV)
+    binding.btnSearch.setPaddingRelative(buttonPadH, padV, buttonPadH, padV)
 
     // The mark + wordmark is the app's identity block. The wordmark is reserved for the
     // widest windows: at 960dp the tab strip needs the width, and the launcher mark alone
@@ -721,9 +746,8 @@ internal fun MainActivity.applyChromeWrap() {
     binding.root.findViewWithTag<View>("toolbarBrandName")?.visibility =
         if (showWordmark) View.VISIBLE else View.GONE
     // With Settings/Refresh pinned at the end, a tight portrait phone has to spend the
-    // brand block's width on the tab strip or the FlowRow drops to one pill per line. Give
-    // that width back by hiding the mark and both dividers; a wide portrait tablet keeps
-    // the full identity block.
+    // brand block's width on the tab strip. Give that width back by hiding the mark and
+    // both dividers; a wide portrait tablet keeps the full identity block.
     val tightPortrait = portrait && resources.configuration.screenWidthDp < 600
     binding.root.findViewWithTag<View>("toolbarBrandMark")?.visibility =
         if (tightPortrait) View.GONE else View.VISIBLE
@@ -740,10 +764,34 @@ internal fun MainActivity.applyChromeWrap() {
     binding.toolbarClock.visibility = if (showClock) View.VISIBLE else View.GONE
     binding.btnSearch.contentDescription = getString(R.string.search)
 
-    // Gap between wrapped lines. The pills scale to 1.06x on focus (focus_scale_flat), so
-    // without it a focused pill on the first line grows into the one below.
-    binding.tabBarRow.lineSpacing = if (portrait) (2 * resources.displayMetrics.density).toInt() else 0
-    binding.tabBarRow.wrap = portrait
+    // One line only: the enclosing HorizontalScrollView scrolls the strip sideways.
+    binding.tabBarRow.lineSpacing = 0
+    binding.tabBarRow.wrap = false
+    revealSelectedChromeTab()
+}
+
+/** Scrolls the tab strip just enough to show the selected pill. Called when the selection
+ *  changes and after a rotation re-applies the pill metrics, so the active destination is
+ *  never left off-screen in the portrait scroll window. No-op when it is already visible. */
+internal fun MainActivity.revealSelectedChromeTab() {
+    val scroller = binding.tabBar
+    scroller.post {
+        val row = binding.tabBarRow
+        val selected = (0 until row.childCount)
+            .map { row.getChildAt(it) }
+            .firstOrNull { it.isSelected && it.visibility == View.VISIBLE } ?: return@post
+        val viewport = scroller.width
+        if (viewport <= 0 || selected.width <= 0) return@post
+        val left = selected.left
+        val right = selected.right
+        val current = scroller.scrollX
+        val target = when {
+            left < current -> left
+            right > current + viewport -> right - viewport
+            else -> return@post
+        }.coerceIn(0, maxOf(0, row.width - viewport))
+        if (target != current) scroller.smoothScrollTo(target, 0)
+    }
 }
 
 /** Whether the category rail is collapsed on this device: a persisted pref, except on a
@@ -776,9 +824,33 @@ internal fun MainActivity.clearContentBasePaddingCache() = contentBasePaddingTop
  *  ruler, so padding it left the ruler itself, and the pill riding above it, untouched. */
 internal fun MainActivity.applySidebarVisibility(tabWantsSidebar: Boolean) {
     lastTabWantsSidebar = tabWantsSidebar
+    // Leaving a categorized pane clears the transient portrait expansion so the next
+    // categorized tab opens on its content, not on a stale full-width menu.
+    if (!tabWantsSidebar && isPortraitPhone()) portraitSidebarExpanded = false
     val collapsed = isSidebarCollapsed()
-    binding.categorySidebar.visibility = if (tabWantsSidebar && !collapsed) View.VISIBLE else View.GONE
+    val portraitMenu = isPortraitPhone() && tabWantsSidebar && !collapsed
+    val sidebar = binding.categorySidebar
+    (sidebar.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+        val desiredWidth = if (portraitMenu) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            resources.getDimensionPixelSize(R.dimen.category_sidebar_width)
+        }
+        val desiredMarginEnd = if (portraitMenu) (16 * resources.displayMetrics.density).toInt() else 0
+        if (lp.width != desiredWidth || lp.marginEnd != desiredMarginEnd) {
+            lp.width = desiredWidth
+            lp.marginEnd = desiredMarginEnd
+            sidebar.layoutParams = lp
+        }
+    }
+    sidebar.visibility = if (tabWantsSidebar && !collapsed) View.VISIBLE else View.GONE
     binding.sidebarExpandButton.visibility = if (tabWantsSidebar && collapsed) View.VISIBLE else View.GONE
+    // On a portrait phone the expanded category rail is a full-width menu that replaces
+    // the content pane, instead of a 176dp column squeezing the posters into the remainder.
+    // The pane is found by tag because adding one more named view to activity_main.xml
+    // pushes the generated ViewBinding constructor past Java's 255-parameter limit.
+    binding.root.findViewWithTag<View>("categoryContentPane")?.visibility =
+        if (portraitMenu) View.GONE else View.VISIBLE
     if (tabWantsSidebar) {
         val content: View = when (activeTab) {
             1 -> binding.seriesContent
@@ -790,6 +862,21 @@ internal fun MainActivity.applySidebarVisibility(tabWantsSidebar: Boolean) {
         val newTop = if (collapsed) baseTop + reservePx else baseTop
         if (content.paddingTop != newTop) {
             content.setPadding(content.paddingLeft, newTop, content.paddingRight, content.paddingBottom)
+        }
+    }
+}
+
+/** Closes the full-width portrait category menu after a pick so the filtered content is
+ *  visible again. The row the user tapped disappears with the rail, so D-pad/user focus
+ *  moves to the re-expand pill if it had been on the rail. */
+private fun MainActivity.closePortraitCategoryMenuAfterPick() {
+    if (!isPortraitPhone() || !portraitSidebarExpanded) return
+    val hadRailFocus = binding.categorySidebar.findFocus() != null
+    portraitSidebarExpanded = false
+    applySidebarVisibility(lastTabWantsSidebar)
+    if (hadRailFocus) {
+        binding.sidebarExpandButton.post {
+            if (binding.sidebarExpandButton.isShown) binding.sidebarExpandButton.requestFocus()
         }
     }
 }
@@ -2228,6 +2315,7 @@ internal fun MainActivity.onCategorySelected(category: CategoryFilter) {
         }
         return
     }
+    closePortraitCategoryMenuAfterPick()
     // A tap on a parent row always toggles its expansion (and selects it) - the old
     // select-first-toggle-on-second-tap scheme read as "collapse needs a double
     // click". category.expanded is the pre-tap state the row was bound with.
@@ -2410,6 +2498,7 @@ internal fun MainActivity.updateTabStyles(selected: View) {
         applyTabContentColors(tv)
     }
     selected.requestFocus()
+    revealSelectedChromeTab()
 }
 
 internal fun MainActivity.selectHome() {

@@ -2753,6 +2753,14 @@ class MainActivity : AppCompatActivity() {
         // A plugin's page is a level inside Settings, not a screen of its own - Back goes up to
         // the plugin list first rather than dropping the user out of Settings entirely.
         if (activeSettingsOverlay != null && openPluginId != null) closeOpenPluginPage?.invoke()
+        // Portrait Settings shows its rail as a full-width menu over the panes: Back closes
+        // that menu first and returns to the pane instead of leaving Settings entirely.
+        else if (activeSettingsOverlay != null && isPortraitPhone() && portraitSettingsRailExpanded) {
+            portraitSettingsRailExpanded = false
+            applySettingsRailVisibility()
+            activeSettingsOverlay?.view?.findViewById<View>(R.id.settingsExpandRailButton)
+                ?.takeDpadFocus()
+        }
         else if (activeSettingsOverlay != null) activeSettingsOverlay?.dismiss()
         else if (activeSearchOverlay != null) activeSearchOverlay?.dismiss()
         // Up Next: Back refuses the prompt (the same outcome as its Cancel button) and
@@ -2783,6 +2791,16 @@ class MainActivity : AppCompatActivity() {
         // A title detail unwinds one level: back to the person page it was opened from,
         // then to the film a "More Like This" tile jumped from, and only then to the grid.
         else if (isContentDetailVisible) { backOutOfContentDetail() }
+        // The full-width portrait category menu is a level above the filtered content:
+        // Back closes the menu and reveals the pane behind it.
+        else if (isPortraitPhone() && portraitSidebarExpanded &&
+            binding.categorySidebar.visibility == View.VISIBLE) {
+            portraitSidebarExpanded = false
+            applySidebarVisibility(lastTabWantsSidebar)
+            binding.sidebarExpandButton.post {
+                if (binding.sidebarExpandButton.isShown) binding.sidebarExpandButton.takeDpadFocus()
+            }
+        }
         // Back walks back up the way the user came in rather than dropping straight out of
         // the app. Inside a section (Live/Series/Films/Discover/Downloads) the first press
         // goes to the top of that section - a Films/Series category grid up to that tab's

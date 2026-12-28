@@ -422,6 +422,12 @@ internal fun MainActivity.selectTab(index: Int) {
     if (index == 0) liveTabEnteredOnce = true
     activeSettingsOverlay?.dismiss()
     activeSearchOverlay?.dismiss()
+    // Switching tabs closes the full-width portrait category menu (if it was open) and
+    // restores the normal collapsed-column state before the new tab's categories rebuild.
+    if (isPortraitPhone() && portraitSidebarExpanded) {
+        portraitSidebarExpanded = false
+        applySidebarVisibility(lastTabWantsSidebar)
+    }
     activeTab = index
     showingDownloads = false
     showingDiscover = false

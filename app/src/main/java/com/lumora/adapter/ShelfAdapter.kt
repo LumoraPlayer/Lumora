@@ -220,6 +220,7 @@ class ShelfAdapter(
                 } else {
                     channel.name
                 }
+            titleText.maxLines = if (view.hasFocus()) 3 else 2
             val progress = progressFor?.invoke(channel)
             if (progress != null && progress > 0.01f) {
                 progressBar.visibility = View.VISIBLE
@@ -444,6 +445,11 @@ private class ShelfPosterAdapter(
             titleText.text = if (channel.mediaType == MediaType.MOVIE || channel.mediaType == MediaType.SERIES) {
                 cleanVodTitle(channel.name)
             } else channel.name
+            // Start at the same two-line caption the focus listener returns to, rather
+            // than the layout's three-line default. Without this every card first painted
+            // three lines (and kept them until something happened to focus it) and long
+            // titles covered half of a narrow shelf poster.
+            titleText.maxLines = if (itemView.hasFocus()) 3 else 2
 
             // Resume progress at the artwork's bottom edge. Kept here rather than inside
             // the image path so a missing poster never hides the position.

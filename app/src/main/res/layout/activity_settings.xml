@@ -488,6 +488,7 @@
                         android:textSize="@dimen/settings_text_caption" />
 
                     <LinearLayout
+                        android:id="@+id/settingsTypeRowIptv"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/settings_gap_s"
@@ -565,6 +566,7 @@
                          share one row now - captions are short enough at a quarter of the
                          width. -->
                     <LinearLayout
+                        android:id="@+id/settingsTypeRowServers"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/settings_gap_m"
@@ -661,6 +663,7 @@
                          half the width, and keeping them off the media-server row leaves that
                          row at the four cards it was laid out for. -->
                     <LinearLayout
+                        android:id="@+id/settingsTypeRowShares"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/settings_gap_m"
