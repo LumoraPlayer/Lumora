@@ -31,7 +31,7 @@ private const val CARRIAGE_BYTE: Byte = 13 // '\r'
 private const val ONE_BYTE: Byte = 49 // '1'
 /** Fields written per line. Append-only: new fields go at the end so older files stay
  *  readable. */
-private const val FIELD_COUNT = 42
+private const val FIELD_COUNT = 43
 /** Fields a line must have to be usable. Held at the pre-Catch-Up count on purpose - a
  *  cache written by an older build is still perfectly good, and every field added since
  *  is read with getOrElse. Raising this to FIELD_COUNT dropped every line of an existing
@@ -171,7 +171,8 @@ object ChannelCache {
             sb.append(ch.season?.toString() ?: "").append(FIELD_SEP)
             sb.append(clean(ch.imdbRating)).append(FIELD_SEP)
             sb.append(clean(ch.pluginToken)).append(FIELD_SEP)
-            sb.append(clean(ch.pluginId)).append('\n')
+            sb.append(clean(ch.pluginId)).append(FIELD_SEP)
+            sb.append(ch.sortDateKey.toString()).append('\n')
             out.append(sb)
         }
     }
@@ -371,6 +372,7 @@ object ChannelCache {
         var tvArchiveDays = 0
         var episodeNum: Int? = null
         var season: Int? = null
+        var sortDateKey = 0
 
         var i = start
         while (i <= end) {
@@ -386,6 +388,7 @@ object ChannelCache {
                         26 -> isPlex = len == 1 && bytes[fieldStart] == ONE_BYTE
                         27 -> episodeNum = parseIntOrNull(bytes, fieldStart, i)
                         38 -> season = parseIntOrNull(bytes, fieldStart, i)
+                        42 -> sortDateKey = parseIntOrNull(bytes, fieldStart, i) ?: 0
                         else -> if (len > 0) fields[field] = String(bytes, fieldStart, len, Charsets.UTF_8)
                     }
                 }
@@ -447,7 +450,8 @@ object ChannelCache {
                 season = season,
                 imdbRating = fields[39],
                 pluginToken = fields[40],
-                pluginId = fields[41]
+                pluginId = fields[41],
+                sortDateKey = sortDateKey
             )
         )
     }
@@ -578,7 +582,8 @@ object ChannelCache {
         season = f.getOrElse(38) { "" }.toIntOrNull(),
         imdbRating = f.getOrElse(39) { "" }.ifEmpty { null },
         pluginToken = f.getOrElse(40) { "" }.ifEmpty { null },
-        pluginId = f.getOrElse(41) { "" }.ifEmpty { null }
+        pluginId = f.getOrElse(41) { "" }.ifEmpty { null },
+        sortDateKey = f.getOrElse(42) { "" }.toIntOrNull() ?: 0
     )
 
     fun clear(context: Context) {

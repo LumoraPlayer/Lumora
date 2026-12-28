@@ -231,7 +231,7 @@ interface CatalogChannelDao {
     /** Keeps a title's exact release date once a detail fetch/TMDB enrichment learns it
      *  (bulk IPTV movie lists normally carry only a year). Only moves the date forward so a
      *  later coarser lookup cannot erase an exact date. */
-    @Query("UPDATE catalog_channels SET releaseDate = :releaseDate, dateSort = :dateSort WHERE uid = :uid AND dateSort < :dateSort")
+    @Query("UPDATE catalog_channels SET releaseDate = :releaseDate, dateSort = :dateSort WHERE uid = :uid AND (dateSort < :dateSort OR releaseDate IS NULL OR length(releaseDate) < 8)")
     suspend fun updateReleaseDateIfNewer(uid: String, releaseDate: String, dateSort: Int): Int
 
     @Query(
@@ -282,7 +282,10 @@ interface CatalogChannelDao {
     @Query(
         "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
             "JOIN (" +
-                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "SELECT groupId, yearSort, COALESCE(" +
+                "MAX(CASE WHEN dateSort > 0 AND (dateSort % 10000) != 0 " +
+                "AND releaseDate IS NOT NULL AND length(releaseDate) >= 8 THEN dateSort END), " +
+                "MAX(dateSort)) AS maxDateSort FROM catalog_channels " +
                 "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
                 "AND (:englishOnly = 0 OR isEnglish = 1) " +
                 "AND (:hideAdult = 0 OR isAdult = 0) " +
@@ -309,7 +312,10 @@ interface CatalogChannelDao {
     @Query(
         "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
             "JOIN (" +
-                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "SELECT groupId, yearSort, COALESCE(" +
+                "MAX(CASE WHEN dateSort > 0 AND (dateSort % 10000) != 0 " +
+                "AND releaseDate IS NOT NULL AND length(releaseDate) >= 8 THEN dateSort END), " +
+                "MAX(dateSort)) AS maxDateSort FROM catalog_channels " +
                 "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
                 "AND (:englishOnly = 0 OR isEnglish = 1) " +
                 "AND (:hideAdult = 0 OR isAdult = 0) " +
@@ -366,7 +372,10 @@ interface CatalogChannelDao {
      *  key list exceeds one SQLite statement. The representative row's own date can be
      *  missing (own-library listings often omit it) while another copy carries it. */
     @Query(
-        "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+        "SELECT groupId, yearSort, COALESCE(" +
+                "MAX(CASE WHEN dateSort > 0 AND (dateSort % 10000) != 0 " +
+                "AND releaseDate IS NOT NULL AND length(releaseDate) >= 8 THEN dateSort END), " +
+                "MAX(dateSort)) AS maxDateSort FROM catalog_channels " +
             "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
             "AND (:englishOnly = 0 OR isEnglish = 1) " +
             "AND (:hideAdult = 0 OR isAdult = 0) " +
@@ -437,7 +446,10 @@ interface CatalogChannelDao {
     @Query(
         "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
             "JOIN (" +
-                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "SELECT groupId, yearSort, COALESCE(" +
+                "MAX(CASE WHEN dateSort > 0 AND (dateSort % 10000) != 0 " +
+                "AND releaseDate IS NOT NULL AND length(releaseDate) >= 8 THEN dateSort END), " +
+                "MAX(dateSort)) AS maxDateSort FROM catalog_channels " +
                 "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
                 "AND (:englishOnly = 0 OR isEnglish = 1) " +
                 "AND (:hideAdult = 0 OR isAdult = 0) " +
@@ -566,7 +578,10 @@ interface CatalogChannelDao {
     @Query(
         "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
             "JOIN (" +
-                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "SELECT groupId, yearSort, COALESCE(" +
+                "MAX(CASE WHEN dateSort > 0 AND (dateSort % 10000) != 0 " +
+                "AND releaseDate IS NOT NULL AND length(releaseDate) >= 8 THEN dateSort END), " +
+                "MAX(dateSort)) AS maxDateSort FROM catalog_channels " +
                 "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
                 "AND (:englishOnly = 0 OR isEnglish = 1) " +
                 "AND (:hideAdult = 0 OR isAdult = 0) " +

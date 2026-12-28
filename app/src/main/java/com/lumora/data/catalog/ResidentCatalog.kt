@@ -288,15 +288,22 @@ object ResidentCatalog {
             val preferred = compareBy<CatalogChannelEntity> { it.rank }
                 .thenByDescending { it.orderIndex }
             val allRows = rowsOf(mediaType)
-            val maxDateByGroupYear = HashMap<Pair<String, Int>, Int>()
+            val maxExactDateByGroupYear = HashMap<Pair<String, Int>, Int>()
+            val maxAnyDateByGroupYear = HashMap<Pair<String, Int>, Int>()
             allRows.forEach { row ->
                 val group = row.groupId ?: return@forEach
                 if (row.rank <= 0) return@forEach
                 if (englishOnly && !row.isEnglish) return@forEach
                 if (hideAdult && row.isAdult) return@forEach
                 val key = group to row.yearSort
-                val previous = maxDateByGroupYear[key]
-                if (previous == null || row.dateSort > previous) maxDateByGroupYear[key] = row.dateSort
+                val previous = maxAnyDateByGroupYear[key]
+                if (previous == null || row.dateSort > previous) maxAnyDateByGroupYear[key] = row.dateSort
+                if ((row.releaseDate?.length ?: 0) >= 8 && row.dateSort % 10000 != 0) {
+                    val exactPrev = maxExactDateByGroupYear[key]
+                    if (exactPrev == null || row.dateSort > exactPrev) {
+                        maxExactDateByGroupYear[key] = row.dateSort
+                    }
+                }
             }
             val bestByGroupAndYear = HashMap<Pair<String, Int>, CatalogChannelEntity>()
             allRows.forEach { row ->
@@ -314,7 +321,9 @@ object ResidentCatalog {
                 .asSequence()
                 .sortedWith(
                     compareByDescending<Map.Entry<Pair<String, Int>, CatalogChannelEntity>> {
-                        maxDateByGroupYear[it.key] ?: it.value.dateSort
+                        maxExactDateByGroupYear[it.key]
+                            ?: maxAnyDateByGroupYear[it.key]
+                            ?: it.value.dateSort
                     }
                         .thenByDescending { it.value.yearSort }
                         .thenBy { it.value.searchKey() }
@@ -392,7 +401,7 @@ object ResidentCatalog {
         val index = current.rows.indexOfFirst { it.uid == uid }
         if (index < 0) return false
         val row = current.rows[index]
-        if (row.dateSort >= dateSort) return false
+        if (row.dateSort >= dateSort && (row.releaseDate?.length ?: 0) >= 8) return false
         val updated = current.rows.toMutableList()
         updated[index] = row.copy(releaseDate = releaseDate, dateSort = dateSort)
         replaceRows(context, updated)
@@ -700,8 +709,15 @@ object ResidentCatalog {
                 val best = yearGroup.maxWith(
                     compareBy<CatalogChannelEntity> { it.rank }.thenByDescending { it.orderIndex }
                 )
-                maxDateByGroupYear[groupId to yearSort] =
-                    yearGroup.filter { it.rank > 0 }.maxOfOrNull { it.dateSort } ?: best.dateSort
+                val ranked = yearGroup.filter { it.rank > 0 }
+                val exactMax = ranked
+                    .filter { (it.releaseDate?.length ?: 0) >= 8 && it.dateSort % 10000 != 0 }
+                    .maxOfOrNull { it.dateSort } ?: 0
+                maxDateByGroupYear[groupId to yearSort] = when {
+                    exactMax > 0 -> exactMax
+                    ranked.isNotEmpty() -> ranked.maxOf { it.dateSort }
+                    else -> best.dateSort
+                }
                 cards += best
             }
         }

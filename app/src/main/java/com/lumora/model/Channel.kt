@@ -132,7 +132,12 @@ data class Channel(
     // the opaque response directive (raw passthrough unless handled).
     val drmLicenseHeaders: Map<String, String>? = null,
     val drmPostData: String? = null,
-    val drmLicenseResponse: String? = null
+    val drmLicenseResponse: String? = null,
+    // Best available yyyymmdd sort date carried through the RAM/cache round trip. Providers
+    // whose bulk VOD list has no release date (Xtream's `get_vod_streams`) get a fallback
+    // derived from the panel's `added` timestamp combined with the title's year; exact
+    // release dates learned elsewhere take priority in CatalogMapping.toEntity().
+    val sortDateKey: Int = 0
 ) {
     /** True for anything out of the user's own media server, whichever one it is. Used where
      *  the distinction that matters is "own library vs an IPTV panel" - version ranking,

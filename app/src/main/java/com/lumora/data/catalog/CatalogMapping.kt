@@ -150,7 +150,22 @@ object CatalogMapping {
             // -1, not 0, for "no readable date": the catalogue backfill repairs rows left
             // at 0 by an older parser (see CatalogRepository.backfillDateSorts), while a
             // -1 is final and is not scanned again on every launch.
-            dateSort = if (isVod) releaseDateSortKey(resolved.releaseDate, resolved.year).takeIf { it > 0 } ?: -1 else -1,
+            // Exact full dates win; otherwise use the provider's `added`-derived fallback
+            // (combined with the title year) so newest-added IPTV releases do not fall to
+            // an alphabetical year-only block behind dated own-library copies.
+            dateSort = if (!isVod) -1 else {
+                val exactDate = releaseDateSortKey(resolved.releaseDate, resolved.year)
+                val hasFullDate = exactDate > 0 && exactDate % 10000 != 0
+                val resolvedYear = resolved.year?.toIntOrNull() ?: -1
+                val fallback = resolved.sortDateKey.takeIf {
+                    it > 0 && (resolvedYear <= 0 || it / 10000 == resolvedYear)
+                } ?: 0
+                when {
+                    hasFullDate -> exactDate
+                    fallback > 0 -> maxOf(exactDate, fallback)
+                    else -> exactDate
+                }.takeIf { it > 0 } ?: -1
+            },
             syncToken = syncToken,
             baseRank = baseRank,
             // A backup provider's copies sort behind every visible one (and are hidden
@@ -202,7 +217,8 @@ object CatalogMapping {
         manifestHeaders = decodeHeaders(row.manifestHeaders),
         drmLicenseHeaders = decodeHeaders(row.drmLicenseHeaders),
         drmPostData = row.drmPostData,
-        drmLicenseResponse = row.drmLicenseResponse
+        drmLicenseResponse = row.drmLicenseResponse,
+        sortDateKey = row.dateSort.takeIf { it > 0 } ?: 0
     )
 
     internal fun encodeHeaders(map: Map<String, String>?): String? =

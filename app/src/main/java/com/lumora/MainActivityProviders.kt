@@ -747,11 +747,18 @@ internal fun MainActivity.dropDisabledPluginContent(channels: List<Channel>): Li
     return channels.filterNot { it.id.startsWith(AnimeCatalogClient.ID_PREFIX) }
 }
 
-/** True when the cached catalog is old enough to be worth re-fetching. A missing stamp
- *  counts as stale so a cache written by an older build refreshes once, then follows
- *  the TTL like everything else. */
+/** Bumped when catalogue rows need re-ingesting to carry a new derived sort field.
+ *  Version 2 stores the Xtream `added` fallback date for movies whose bulk listing has no
+ *  exact release date (see XtreamClient.streamFromMap / CatalogMapping.toEntity). */
+private const val PREF_VOD_SORT_VERSION = "vod_sort_version"
+private const val VOD_SORT_VERSION = 2
+
+/** True when the cached catalog is old enough to be worth re-fetching. A missing stamp -
+ *  or a catalogue from a build before the current sort-field version - counts as stale, so
+ *  it refreshes once, then follows the TTL like everything else. */
 internal fun MainActivity.isCatalogStale(): Boolean {
     val last = prefs.getLong(PREF_CATALOG_REFRESHED_AT, 0L)
+    if (prefs.getInt(PREF_VOD_SORT_VERSION, 0) < VOD_SORT_VERSION) return true
     return last <= 0L || System.currentTimeMillis() - last >= CATALOG_TTL_MS
 }
 
@@ -1052,6 +1059,18 @@ internal fun MainActivity.loadAllConfiguredProviders(
         // clearing the "Loading..." row here left a black screen that looked like a crash.
         // Keep it up until the first paint; a refresh over visible content stays silent.
         if (hadCachedCatalogue && uiPainted) setStatus("", visible = false)
+        // Re-fetch VOD sections once after an upgrade that needs the new derived sort dates.
+        // Xtream resumes completed sections by their ingest timestamps; clearing those keys
+        // forces the one-time refresh that fills the added-date fallback on existing rows.
+        if (prefs.getInt(PREF_VOD_SORT_VERSION, 0) < VOD_SORT_VERSION) {
+            val edit = prefs.edit()
+            for (key in prefs.all.keys) {
+                if (key.startsWith("ingest_done_") &&
+                    (key.endsWith("_MOVIE") || key.endsWith("_SERIES"))
+                ) edit.remove(key)
+            }
+            edit.apply()
+        }
         // Enforce the storage invariant: a *removed* source owns no catalogue rows, and a
         // type switched off for an enabled provider owns none either. Disabled providers are
         // deliberately still in the keep-list - their rows are parked (hidden by rank), not
@@ -1757,7 +1776,12 @@ internal fun MainActivity.loadAllConfiguredProviders(
         // refetched its whole catalogue every launch, while a total failure re-added the
         // cached live list to `combined` and stamped the TTL anyway.
         if (catalogRefreshSucceeded) {
-            prefs.edit().putLong(PREF_CATALOG_REFRESHED_AT, System.currentTimeMillis()).apply()
+            prefs.edit()
+                .putLong(PREF_CATALOG_REFRESHED_AT, System.currentTimeMillis())
+                .apply()
+            if (errors.isEmpty()) {
+                prefs.edit().putInt(PREF_VOD_SORT_VERSION, VOD_SORT_VERSION).apply()
+            }
         }
 
         if (combined.isEmpty()) {

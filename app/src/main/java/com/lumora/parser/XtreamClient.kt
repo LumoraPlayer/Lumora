@@ -7,6 +7,7 @@ import android.util.JsonToken
 import com.lumora.model.Channel
 import com.lumora.model.MediaType
 import com.lumora.model.Provider
+import com.lumora.util.extractYearFromName
 import com.lumora.util.normalizeServerUrl
 import com.lumora.util.optStringOrNull
 import kotlinx.coroutines.Dispatchers
@@ -895,6 +896,22 @@ class XtreamClient(private val client: OkHttpClient) {
             .firstNotNullOfOrNull { key ->
                 obj[key]?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
             }
+        // Bulk Xtream movie lists usually carry no release date, only the panel's `added`
+        // timestamp. Every panel sends that; use its month/day with the title year as a
+        // fallback so newest-added films sort with the rest of that year instead of an
+        // alphabetical block behind every exactly-dated title.
+        val addedSortKey = if (mediaType != MediaType.LIVE) {
+            val addedRaw = obj["added"]?.trim()?.toLongOrNull()
+            val resolvedYear = year.trim().toIntOrNull()
+                ?: extractYearFromName(name)?.toIntOrNull()
+            if (addedRaw != null && addedRaw > 0 && resolvedYear != null && resolvedYear in 1900..2100) {
+                val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+                cal.timeInMillis = if (addedRaw > 100_000_000_000L) addedRaw else addedRaw * 1000L
+                resolvedYear * 10000 +
+                    (cal.get(java.util.Calendar.MONTH) + 1) * 100 +
+                    cal.get(java.util.Calendar.DAY_OF_MONTH)
+            } else 0
+        } else 0
         val container = obj["container_extension"]?.takeIf { it.isNotBlank() }
             ?: if (mediaType == MediaType.LIVE) liveContainer else "mp4"
         val base = provider.serverUrl?.let { normalizeServerUrl(it) }
@@ -931,7 +948,8 @@ class XtreamClient(private val client: OkHttpClient) {
             // Both were being thrown away and then guessed back from the title via a TMDB
             // search - see Channel.tmdbId. "0" is how a panel spells "I don't have one".
             tmdbId = obj["tmdb"]?.takeIf { it.isNotBlank() && it != "0" },
-            trailerKey = youtubeKey(obj["trailer"] ?: "")
+            trailerKey = youtubeKey(obj["trailer"] ?: ""),
+            sortDateKey = addedSortKey
         )
     }
 
