@@ -889,6 +889,12 @@ class XtreamClient(private val client: OkHttpClient) {
         val categoryName = obj["category_name"]?.let { if (it == "null") "" else it } ?: ""
         val rating = obj["rating"] ?: ""
         val year = obj["year"] ?: ""
+        // Some panels (XC_VM and newer Xtream builds) copy the TMDB release date into the
+        // bulk movie list too; read every spelling, and keep the per-item detail fallback.
+        val releaseDate = listOf("releaseDate", "release_date", "releasedate", "premiere")
+            .firstNotNullOfOrNull { key ->
+                obj[key]?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            }
         val container = obj["container_extension"]?.takeIf { it.isNotBlank() }
             ?: if (mediaType == MediaType.LIVE) liveContainer else "mp4"
         val base = provider.serverUrl?.let { normalizeServerUrl(it) }
@@ -916,6 +922,7 @@ class XtreamClient(private val client: OkHttpClient) {
             mediaType = mediaType,
             rating = rating.ifBlank { null },
             year = year.ifBlank { null },
+            releaseDate = releaseDate,
             // A panel that advertises the archive but reports 0 days kept has nothing to
             // play back, so it doesn't count as catch-up capable.
             tvArchive = hasArchive && archiveDays > 0,

@@ -807,7 +807,7 @@ internal fun serviceIconForCategory(category: CategoryFilter): Int? {
     fun has(token: String): Boolean = " $token " in normalized
     return when {
         has("netflix") -> R.drawable.ic_service_netflix
-        has("disney+") || has("disney") -> R.drawable.ic_service_disneyplus
+        has("disney+") || has("disney") || has("d+") -> R.drawable.ic_service_disneyplus
         has("apple+") || has("apple tv") || has("apple") -> R.drawable.ic_service_appletv
         has("prime video") || has("primevideo") || has("prime") -> R.drawable.ic_service_primevideo
         has("amazon") -> R.drawable.ic_service_amazon
@@ -817,6 +817,13 @@ internal fun serviceIconForCategory(category: CategoryFilter): Int? {
         has("paramount+") || has("paramount") -> R.drawable.ic_service_paramountplus
         has("peacock") -> R.drawable.ic_service_peacock
         has("crunchyroll") -> R.drawable.ic_service_crunchyroll
+        has("bbc iplayer") || has("bbciplayer") || has("iplayer") -> R.drawable.ic_service_bbciplayer
+        has("bbc") -> R.drawable.ic_service_bbc
+        has("now tv") || has("nowtv") || has("now") -> R.drawable.ic_service_now
+        has("tubi") -> R.drawable.ic_service_tubi
+        has("roku") -> R.drawable.ic_service_roku
+        has("dazn") -> R.drawable.ic_service_dazn
+        has("viaplay") -> R.drawable.ic_service_viaplay
         has("sky") -> R.drawable.ic_service_sky
         has("itvx") || has("itv") -> R.drawable.ic_service_itvx
         has("channel 4") || has("channel4") || has("all 4") || has("4od") -> R.drawable.ic_service_channel4
@@ -837,18 +844,52 @@ internal fun serviceIconForCategory(category: CategoryFilter): Int? {
  *  scannable without depending on the playlist's arbitrary category names. */
 internal fun MainActivity.categoryRailIcon(category: CategoryFilter): Int {
     val id = category.id
-    return when {
-        id == FAVOURITES_CATEGORY_ID -> R.drawable.ic_star_filled
-        id == CONTINUE_WATCHING_CATEGORY_ID -> R.drawable.ic_play
-        id == UP_NEXT_CATEGORY_ID -> R.drawable.ic_skip_next
-        id == NEWEST_CATEGORY_ID || id == RECENT_CATEGORY_ID -> R.drawable.ic_history
-        id == null -> R.drawable.ic_menu
+    when {
+        id == FAVOURITES_CATEGORY_ID -> return R.drawable.ic_star_filled
+        id == CONTINUE_WATCHING_CATEGORY_ID -> return R.drawable.ic_play
+        id == UP_NEXT_CATEGORY_ID -> return R.drawable.ic_skip_next
+        id == NEWEST_CATEGORY_ID || id == RECENT_CATEGORY_ID -> return R.drawable.ic_history
+        id == null -> return R.drawable.ic_menu
         id == JELLYFIN_CATEGORY_ID || id == EMBY_CATEGORY_ID ||
-            id == SILO_CATEGORY_ID || id == PLEX_CATEGORY_ID -> R.drawable.ic_providers
-        id == COLLAPSE_CATEGORIES_TOGGLE_ID -> R.drawable.ic_arrow_left
-        id == CLASSIC_LAYOUT_TOGGLE_ID -> R.drawable.ic_filters
-        id == ANIME_CATEGORY_ID || id.startsWith("$ANIME_CATEGORY_ID:") -> R.drawable.ic_series
-        id == OTHER_CATEGORY_ID -> R.drawable.ic_more
+            id == SILO_CATEGORY_ID || id == PLEX_CATEGORY_ID -> return R.drawable.ic_providers
+        id == COLLAPSE_CATEGORIES_TOGGLE_ID -> return R.drawable.ic_arrow_left
+        id == CLASSIC_LAYOUT_TOGGLE_ID -> return R.drawable.ic_filters
+        id == ANIME_CATEGORY_ID || id.startsWith("$ANIME_CATEGORY_ID:") -> return R.drawable.ic_series
+        id == OTHER_CATEGORY_ID -> return R.drawable.ic_more
+    }
+    // Provider/dynamic category names are arbitrary, but many follow recognisable themes
+    // (Live TV's Sports/News/Music/Cinema/Kids/Documentary buckets, provider TOP/English/
+    // genre rows). Give those distinct marks instead of repeating the tab glyph.
+    val normalized = " " + category.name.lowercase()
+        .replace(Regex("[^a-z0-9+]+"), " ")
+        .trim() + " "
+    fun has(token: String): Boolean = " $token " in normalized
+    return when {
+        has("top") || has("trending") || has("popular") || has("best") -> R.drawable.ic_category_top
+        has("kids") || has("kid") || has("family") || has("families") ||
+            has("children") || has("cartoon") || has("animation") || has("animated") -> R.drawable.ic_category_kids
+        has("comedy") -> R.drawable.ic_category_comedy
+        has("action") || has("adventure") -> R.drawable.ic_category_action
+        has("horror") || has("thriller") || has("scary") -> R.drawable.ic_category_horror
+        has("sci fi") || has("scifi") || has("science fiction") || has("fantasy") -> R.drawable.ic_category_scifi
+        has("romance") || has("romantic") -> R.drawable.ic_category_romance
+        has("documentary") || has("documentaries") || has("docu") || has("docs") -> R.drawable.ic_category_docs
+        has("music") || has("musical") || has("concert") || has("concerts") -> R.drawable.ic_category_music
+        has("news") || has("current affairs") -> R.drawable.ic_category_news
+        has("sport") || has("sports") || has("football") || has("soccer") || has("boxing") ||
+            has("cricket") || has("tennis") || has("golf") || has("rugby") ||
+            has("snooker") || has("darts") || has("racing") || has("f1") -> R.drawable.ic_sports
+        has("anime") -> R.drawable.ic_category_anime
+        has("classic") || has("classics") || has("retro") -> R.drawable.ic_history
+        has("english") || has("language") || has("languages") || has("multi lang") ||
+            has("multilang") || has("subtitled") || has("subtitles") -> R.drawable.ic_language
+        has("4k") || has("uhd") || has("fhd") || has("hd") || has("quality") -> R.drawable.ic_quality
+        has("cinema") || has("movies") || has("movie") || has("films") || has("film") -> R.drawable.ic_films
+        has("series") || has("shows") || has("tv shows") || has("tv series") -> R.drawable.ic_series
+        has("uk") || has("usa") || has("us") || has("canada") || has("australia") ||
+            has("france") || has("germany") || has("spain") || has("italy") ||
+            has("portugal") || has("ireland") || has("india") || has("europe") ||
+            has("arab") || has("arabic") || has("latin") || has("international") -> R.drawable.ic_region
         activeTab == 0 -> R.drawable.ic_live_tv
         activeTab == 1 -> R.drawable.ic_series
         else -> R.drawable.ic_films

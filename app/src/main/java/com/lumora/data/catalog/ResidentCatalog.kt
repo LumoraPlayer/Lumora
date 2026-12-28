@@ -287,8 +287,19 @@ object ResidentCatalog {
             // get the same year-aware behavior without requiring a catalogue refresh.
             val preferred = compareBy<CatalogChannelEntity> { it.rank }
                 .thenByDescending { it.orderIndex }
+            val allRows = rowsOf(mediaType)
+            val maxDateByGroupYear = HashMap<Pair<String, Int>, Int>()
+            allRows.forEach { row ->
+                val group = row.groupId ?: return@forEach
+                if (row.rank <= 0) return@forEach
+                if (englishOnly && !row.isEnglish) return@forEach
+                if (hideAdult && row.isAdult) return@forEach
+                val key = group to row.yearSort
+                val previous = maxDateByGroupYear[key]
+                if (previous == null || row.dateSort > previous) maxDateByGroupYear[key] = row.dateSort
+            }
             val bestByGroupAndYear = HashMap<Pair<String, Int>, CatalogChannelEntity>()
-            rowsOf(mediaType).forEach { row ->
+            allRows.forEach { row ->
                 if (row.rank <= 0 || !row.searchKey().contains(needle)) return@forEach
                 if (englishOnly && !row.isEnglish) return@forEach
                 if (hideAdult && row.isAdult) return@forEach
@@ -299,14 +310,17 @@ object ResidentCatalog {
                     bestByGroupAndYear[key] = row
                 }
             }
-            return bestByGroupAndYear.values
+            return bestByGroupAndYear.entries
                 .asSequence()
                 .sortedWith(
-                    compareByDescending<CatalogChannelEntity> { it.dateSort }
-                        .thenByDescending { it.yearSort }
-                        .thenBy { it.searchKey() }
-                        .thenBy { it.groupId ?: it.uid }
+                    compareByDescending<Map.Entry<Pair<String, Int>, CatalogChannelEntity>> {
+                        maxDateByGroupYear[it.key] ?: it.value.dateSort
+                    }
+                        .thenByDescending { it.value.yearSort }
+                        .thenBy { it.value.searchKey() }
+                        .thenBy { it.value.groupId ?: it.value.uid }
                 )
+                .map { it.value }
                 .take(limit)
                 .map(CatalogMapping::toChannel)
                 .toList()
@@ -364,6 +378,25 @@ object ResidentCatalog {
 
     fun clear() {
         state = null
+    }
+
+    /** Updates one resident row's exact release date and rewrites the flat cache; the cards
+     *  and every ordering query are rebuilt from the changed rows. */
+    suspend fun updateReleaseDate(
+        context: Context,
+        uid: String,
+        releaseDate: String,
+        dateSort: Int
+    ): Boolean {
+        val current = state ?: return false
+        val index = current.rows.indexOfFirst { it.uid == uid }
+        if (index < 0) return false
+        val row = current.rows[index]
+        if (row.dateSort >= dateSort) return false
+        val updated = current.rows.toMutableList()
+        updated[index] = row.copy(releaseDate = releaseDate, dateSort = dateSort)
+        replaceRows(context, updated)
+        return true
     }
 
     /** Drops one provider's rows from the resident list (a switched-off/removed source). */
@@ -654,19 +687,29 @@ object ResidentCatalog {
             groups.getOrPut(group) { mutableListOf() }.add(row)
         }
         val cards = ArrayList<CatalogChannelEntity>(groups.size)
-        for (group in groups.values) {
+        // The representative row is picked by rank (own library first), but its release date
+        // can be missing or coarse while another copy of the same title/year carries the
+        // full date. Sort the card by the group's best date, exactly as the SQL query does,
+        // so a missing date on the Jellyfin/Plex copy never sinks the title below older films.
+        val maxDateByGroupYear = HashMap<Pair<String, Int>, Int>(groups.size)
+        for ((groupId, groupRows) in groups) {
             // The SQL representative query is `GROUP BY groupId, yearSort`: one card per
             // title per year (remakes stay distinct), highest rank winning within each
             // year, equal ranks preferring the provider's own order.
-            for ((_, yearGroup) in group.groupBy { it.yearSort }) {
-                cards += yearGroup.maxWith(
+            for ((yearSort, yearGroup) in groupRows.groupBy { it.yearSort }) {
+                val best = yearGroup.maxWith(
                     compareBy<CatalogChannelEntity> { it.rank }.thenByDescending { it.orderIndex }
                 )
+                maxDateByGroupYear[groupId to yearSort] =
+                    yearGroup.filter { it.rank > 0 }.maxOfOrNull { it.dateSort } ?: best.dateSort
+                cards += best
             }
         }
         cards.removeAll { it.rank <= 0 }
         cards.sortWith(
-            compareByDescending<CatalogChannelEntity> { it.dateSort }
+            compareByDescending<CatalogChannelEntity> {
+                maxDateByGroupYear[it.groupId to it.yearSort] ?: it.dateSort
+            }
                 .thenByDescending { it.yearSort }
                 .thenBy { it.name.lowercase() }
                 .thenBy { it.groupId ?: it.uid }

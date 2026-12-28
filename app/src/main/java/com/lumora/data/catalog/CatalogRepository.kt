@@ -154,6 +154,25 @@ class CatalogRepository private constructor(
     /** The resident rows when active, or null when this catalogue uses the Room path. */
     suspend fun residentCatalog(): ResidentCatalog.State? = resident()
 
+    /** Persists an exact release date learned from a detail fetch/TMDB enrichment, so
+     *  newest-first ordering can place a title whose bulk listing only carried a year. */
+    suspend fun updateVodReleaseDate(channel: Channel, releaseDate: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (channel.mediaType == MediaType.LIVE || releaseDate.isBlank()) return@withContext false
+            val dateKey = releaseDateSortKey(releaseDate, channel.year)
+            if (dateKey <= 0) return@withContext false
+            val uid = CatalogMapping.uidOf(channel)
+            // RAM mode keeps its own rows + flat cache; Room may not even hold them. Prefer
+            // the active resident model so the change survives the next launch too.
+            val ctx = context
+            if (ctx != null && ResidentCatalog.isActive()) {
+                return@withContext ResidentCatalog.updateReleaseDate(ctx, uid, releaseDate, dateKey)
+            }
+            val changed = dao.updateReleaseDateIfNewer(uid, releaseDate, dateKey) > 0
+            if (changed && ResidentCatalog.isActive()) refreshResidentCatalog()
+            changed
+        }
+
     /** Builds the resident model from an ingest instead of writing those rows to Room. */
     suspend fun ingestResidentFromChannels(channels: List<Channel>): Boolean {
         val ctx = context ?: return false
@@ -313,6 +332,8 @@ class CatalogRepository private constructor(
         limit: Int
     ): List<Channel> {
         val fetch = (offset + limit).coerceAtMost(20_000)
+        val groupDates = dao.vodGroupDates(mediaType.name, englishOnly, hideAdult)
+            .associate { (it.groupId to it.yearSort) to it.maxDateSort }
         val byGroup = LinkedHashMap<String, com.lumora.data.local.entity.CatalogChannelEntity>()
         for (chunk in filterKeys.chunked(SQL_VARIABLE_CHUNK)) {
             for (row in dao.vodPageInKeys(mediaType.name, chunk, englishOnly, hideAdult, fetch, 0)) {
@@ -323,7 +344,9 @@ class CatalogRepository private constructor(
         }
         return byGroup.values
             .sortedWith(
-                compareByDescending<com.lumora.data.local.entity.CatalogChannelEntity> { it.dateSort }
+                compareByDescending<com.lumora.data.local.entity.CatalogChannelEntity> {
+                    groupDates[it.groupId to it.yearSort] ?: it.dateSort
+                }
                     .thenByDescending { it.yearSort }
                     .thenBy { it.name.lowercase() }
                     .thenBy { it.groupId ?: it.uid }
@@ -463,6 +486,8 @@ class CatalogRepository private constructor(
         limit: Int
     ): List<Channel> {
         val fetch = (offset + limit).coerceAtMost(20_000)
+        val groupDates = dao.vodGroupDates(mediaType.name, englishOnly, hideAdult)
+            .associate { (it.groupId to it.yearSort) to it.maxDateSort }
         val byGroup = LinkedHashMap<String, com.lumora.data.local.entity.CatalogChannelEntity>()
         for (chunk in sourceIds.chunked(SQL_VARIABLE_CHUNK)) {
             for (row in dao.vodPageBySourceIds(
@@ -475,7 +500,9 @@ class CatalogRepository private constructor(
         }
         return byGroup.values
             .sortedWith(
-                compareByDescending<com.lumora.data.local.entity.CatalogChannelEntity> { it.dateSort }
+                compareByDescending<com.lumora.data.local.entity.CatalogChannelEntity> {
+                    groupDates[it.groupId to it.yearSort] ?: it.dateSort
+                }
                     .thenByDescending { it.yearSort }
                     .thenBy { it.name.lowercase() }
                     .thenBy { it.groupId ?: it.uid }

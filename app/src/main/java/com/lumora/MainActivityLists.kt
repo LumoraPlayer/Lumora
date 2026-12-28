@@ -1748,6 +1748,13 @@ internal fun MainActivity.showContentDetail(item: Channel, versionGroup: List<Ch
         if (!details.releaseDate.isNullOrBlank()) {
             releaseDateText.text = getString(R.string.list_released, details.releaseDate)
             releaseDateText.visibility = View.VISIBLE
+            if (item.mediaType != MediaType.LIVE) {
+                val releaseDate = details.releaseDate
+                scope.launch {
+                    com.lumora.data.catalog.CatalogRepository.get(this@showContentDetail)
+                        .updateVodReleaseDate(item, releaseDate)
+                }
+            }
         }
         val hasPlot = !details.plot.isNullOrBlank()
         if (hasPlot) {

@@ -122,6 +122,9 @@ class CategoryAdapter(
         private val chevronDown = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_down)
         private val chevronRight = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_right)
         private val compactIconGapPx = (4 * density).toInt()
+        // A compact row only has ~52dp of content width; the 16dp chevron left ~24dp for
+        // the label and split single words like ENGLISH and Cinema mid-word.
+        private val compactChevronPx = (9 * density).toInt()
         private var appliedLayoutKey: Int? = null
         private var current: CategoryFilter? = null
 
@@ -144,18 +147,14 @@ class CategoryAdapter(
             }
         }
 
-        private fun applyRailLayout(compact: Boolean, isChild: Boolean, serviceOnly: Boolean) {
-            val layoutKey = (if (compact) 1 else 0) or (if (serviceOnly) 2 else 0)
+        private fun applyRailLayout(compact: Boolean, isChild: Boolean) {
+            val layoutKey = if (compact) 1 else 0
             if (appliedLayoutKey != layoutKey) {
                 appliedLayoutKey = layoutKey
                 val root = itemView as LinearLayout
                 root.orientation =
                     if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-                root.gravity = when {
-                    serviceOnly -> Gravity.CENTER
-                    compact -> Gravity.CENTER_HORIZONTAL
-                    else -> Gravity.CENTER_VERTICAL
-                }
+                root.gravity = if (compact) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
                 val rowPadH = if (compact) {
                     (2 * density).toInt()
                 } else {
@@ -163,14 +162,16 @@ class CategoryAdapter(
                 }
                 val rowPadV = itemView.resources.getDimensionPixelSize(R.dimen.category_row_padding_vertical)
                 root.setPaddingRelative(rowPadH, rowPadV, rowPadH, rowPadV)
+                // Every compact row shares the same icon slot and label below it - service
+                // marks used to drop their label and sit alone, leaving an uneven rail.
                 val iconSize = itemView.resources.getDimensionPixelSize(
-                    if (serviceOnly) R.dimen.category_service_icon_size else R.dimen.category_icon_size
+                    if (compact) R.dimen.category_service_icon_size else R.dimen.category_icon_size
                 )
                 icon.layoutParams = (icon.layoutParams as LinearLayout.LayoutParams).apply {
                     width = iconSize
                     height = iconSize
                     marginEnd = if (compact) 0 else itemView.resources.getDimensionPixelSize(R.dimen.category_icon_gap)
-                    bottomMargin = if (compact && !serviceOnly) compactIconGapPx else 0
+                    bottomMargin = if (compact) compactIconGapPx else 0
                 }
                 label.layoutParams = (label.layoutParams as LinearLayout.LayoutParams).apply {
                     width = if (compact) ViewGroup.LayoutParams.MATCH_PARENT else 0
@@ -188,7 +189,7 @@ class CategoryAdapter(
                     )
                 )
             }
-            label.visibility = if (serviceOnly) View.GONE else View.VISIBLE
+            label.visibility = View.VISIBLE
             label.maxLines = if (compact) 2 else itemView.resources.getInteger(R.integer.category_row_max_lines)
             label.setPadding(if (!compact && isChild) childIndentPx else 0, 0, 0, 0)
         }
@@ -198,8 +199,7 @@ class CategoryAdapter(
             current = category
             val compact = compactRail
             val serviceRes = serviceIconFor(category)
-            val serviceOnly = compact && serviceRes != null
-            applyRailLayout(compact, category.isChild, serviceOnly)
+            applyRailLayout(compact, category.isChild)
             val countSuffix = if (!compact && category.count >= 0) " (${category.count})" else ""
             val name = category.name.let { if (it.length > 80) it.take(79) + "…" else it }
 
@@ -220,8 +220,14 @@ class CategoryAdapter(
                 category.isParent -> chevronRight
                 else -> null
             }
-            label.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null)
-            label.compoundDrawablePadding = (4 * density).toInt()
+            if (chevron != null) {
+                val size = if (compact) compactChevronPx else chevron.intrinsicWidth
+                chevron.setBounds(0, 0, size, size)
+                label.setCompoundDrawablesRelative(null, null, chevron, null)
+            } else {
+                label.setCompoundDrawablesRelative(null, null, null, null)
+            }
+            label.compoundDrawablePadding = ((if (compact) 1 else 4) * density).toInt()
 
             val text = SpannableStringBuilder(name)
             if (countSuffix.isNotEmpty()) {

@@ -28,6 +28,13 @@ data class CatalogLeafRow(
 /** The two columns the search-key backfill needs. */
 data class CatalogNameRow(val uid: String, val name: String)
 
+/** Projection for [CatalogChannelDao.vodGroupDates]. */
+data class VodGroupDateRow(
+    val groupId: String,
+    val yearSort: Int,
+    val maxDateSort: Int
+)
+
 /** The date columns the `dateSort` backfill needs. */
 data class CatalogDateRow(val uid: String, val releaseDate: String?, val year: String?)
 
@@ -221,6 +228,12 @@ interface CatalogChannelDao {
     @Query("UPDATE catalog_channels SET dateSort = :dateSort WHERE uid = :uid AND dateSort = 0")
     suspend fun updateDateSort(uid: String, dateSort: Int)
 
+    /** Keeps a title's exact release date once a detail fetch/TMDB enrichment learns it
+     *  (bulk IPTV movie lists normally carry only a year). Only moves the date forward so a
+     *  later coarser lookup cannot erase an exact date. */
+    @Query("UPDATE catalog_channels SET releaseDate = :releaseDate, dateSort = :dateSort WHERE uid = :uid AND dateSort < :dateSort")
+    suspend fun updateReleaseDateIfNewer(uid: String, releaseDate: String, dateSort: Int): Int
+
     @Query(
         "SELECT categoryId, categoryName, COUNT(*) AS count FROM catalog_channels " +
             "WHERE mediaType = :mediaType GROUP BY categoryId"
@@ -267,12 +280,19 @@ interface CatalogChannelDao {
     // entity has no field for it - keep it in the SQL and silence the cursor-mismatch warning.
     @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
-        "SELECT *, MAX(rank) FROM catalog_channels " +
-            "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
-            "AND (:englishOnly = 0 OR isEnglish = 1) " +
-            "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId, yearSort " +
-            "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
+        "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
+            "JOIN (" +
+                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
+                "AND (:englishOnly = 0 OR isEnglish = 1) " +
+                "AND (:hideAdult = 0 OR isAdult = 0) " +
+                "GROUP BY groupId, yearSort" +
+            ") g ON c.groupId = g.groupId AND c.yearSort = g.yearSort " +
+            "WHERE c.mediaType = :mediaType AND c.groupId IS NOT NULL AND c.rank > 0 " +
+            "AND (:englishOnly = 0 OR c.isEnglish = 1) " +
+            "AND (:hideAdult = 0 OR c.isAdult = 0) " +
+            "GROUP BY c.groupId, c.yearSort " +
+            "ORDER BY g.maxDateSort DESC, c.yearSort DESC, c.name COLLATE NOCASE ASC, c.groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
     suspend fun vodPage(
@@ -287,13 +307,20 @@ interface CatalogChannelDao {
     // entity has no field for it - keep it in the SQL and silence the cursor-mismatch warning.
     @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
-        "SELECT *, MAX(rank) FROM catalog_channels " +
-            "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
-            "AND filterKey IN (:filterKeys) " +
-            "AND (:englishOnly = 0 OR isEnglish = 1) " +
-            "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId, yearSort " +
-            "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
+        "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
+            "JOIN (" +
+                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
+                "AND (:englishOnly = 0 OR isEnglish = 1) " +
+                "AND (:hideAdult = 0 OR isAdult = 0) " +
+                "GROUP BY groupId, yearSort" +
+            ") g ON c.groupId = g.groupId AND c.yearSort = g.yearSort " +
+            "WHERE c.mediaType = :mediaType AND c.groupId IS NOT NULL AND c.rank > 0 " +
+            "AND c.filterKey IN (:filterKeys) " +
+            "AND (:englishOnly = 0 OR c.isEnglish = 1) " +
+            "AND (:hideAdult = 0 OR c.isAdult = 0) " +
+            "GROUP BY c.groupId, c.yearSort " +
+            "ORDER BY g.maxDateSort DESC, c.yearSort DESC, c.name COLLATE NOCASE ASC, c.groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
     suspend fun vodPageInKeys(
@@ -334,6 +361,22 @@ interface CatalogChannelDao {
             "AND (:hideAdult = 0 OR isAdult = 0)"
     )
     suspend fun vodCardCount(mediaType: String, englishOnly: Boolean, hideAdult: Boolean): Int
+
+    /** Best release date per card group, for the rare chunked page merges where a category's
+     *  key list exceeds one SQLite statement. The representative row's own date can be
+     *  missing (own-library listings often omit it) while another copy carries it. */
+    @Query(
+        "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+            "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
+            "AND (:englishOnly = 0 OR isEnglish = 1) " +
+            "AND (:hideAdult = 0 OR isAdult = 0) " +
+            "GROUP BY groupId, yearSort"
+    )
+    suspend fun vodGroupDates(
+        mediaType: String,
+        englishOnly: Boolean,
+        hideAdult: Boolean
+    ): List<VodGroupDateRow>
 
     @Query(
         "SELECT COUNT(DISTINCT groupId || ':' || yearSort) FROM catalog_channels " +
@@ -392,13 +435,20 @@ interface CatalogChannelDao {
     // entity has no field for it - keep it in the SQL and silence the cursor-mismatch warning.
     @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
-        "SELECT *, MAX(rank) FROM catalog_channels " +
-            "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
-            "AND sourceId IN (:sourceIds) " +
-            "AND (:englishOnly = 0 OR isEnglish = 1) " +
-            "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId, yearSort " +
-            "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC, groupId ASC " +
+        "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
+            "JOIN (" +
+                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
+                "AND (:englishOnly = 0 OR isEnglish = 1) " +
+                "AND (:hideAdult = 0 OR isAdult = 0) " +
+                "GROUP BY groupId, yearSort" +
+            ") g ON c.groupId = g.groupId AND c.yearSort = g.yearSort " +
+            "WHERE c.mediaType = :mediaType AND c.groupId IS NOT NULL AND c.rank > 0 " +
+            "AND c.sourceId IN (:sourceIds) " +
+            "AND (:englishOnly = 0 OR c.isEnglish = 1) " +
+            "AND (:hideAdult = 0 OR c.isAdult = 0) " +
+            "GROUP BY c.groupId, c.yearSort " +
+            "ORDER BY g.maxDateSort DESC, c.yearSort DESC, c.name COLLATE NOCASE ASC, c.groupId ASC " +
             "LIMIT :limit OFFSET :offset"
     )
     suspend fun vodPageBySourceIds(
@@ -514,14 +564,21 @@ interface CatalogChannelDao {
     // entity has no field for it - keep it in the SQL and silence the cursor-mismatch warning.
     @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
-        "SELECT *, MAX(rank) FROM catalog_channels " +
-            "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
-            "AND (searchName LIKE '%' || :query || '%' " +
-            "OR (searchName = '' AND name LIKE '%' || :legacyQuery || '%')) " +
-            "AND (:englishOnly = 0 OR isEnglish = 1) " +
-            "AND (:hideAdult = 0 OR isAdult = 0) " +
-            "GROUP BY groupId, yearSort " +
-            "ORDER BY dateSort DESC, yearSort DESC, name COLLATE NOCASE ASC LIMIT :limit"
+        "SELECT c.*, MAX(c.rank) FROM catalog_channels c " +
+            "JOIN (" +
+                "SELECT groupId, yearSort, MAX(dateSort) AS maxDateSort FROM catalog_channels " +
+                "WHERE mediaType = :mediaType AND groupId IS NOT NULL AND rank > 0 " +
+                "AND (:englishOnly = 0 OR isEnglish = 1) " +
+                "AND (:hideAdult = 0 OR isAdult = 0) " +
+                "GROUP BY groupId, yearSort" +
+            ") g ON c.groupId = g.groupId AND c.yearSort = g.yearSort " +
+            "WHERE c.mediaType = :mediaType AND c.groupId IS NOT NULL AND c.rank > 0 " +
+            "AND (c.searchName LIKE '%' || :query || '%' " +
+            "OR (c.searchName = '' AND c.name LIKE '%' || :legacyQuery || '%')) " +
+            "AND (:englishOnly = 0 OR c.isEnglish = 1) " +
+            "AND (:hideAdult = 0 OR c.isAdult = 0) " +
+            "GROUP BY c.groupId, c.yearSort " +
+            "ORDER BY g.maxDateSort DESC, c.yearSort DESC, c.name COLLATE NOCASE ASC LIMIT :limit"
     )
     suspend fun vodSearch(
         mediaType: String,
