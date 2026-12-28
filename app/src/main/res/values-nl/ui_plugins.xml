@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s loopt %3$d versies achter op de nieuwste release (v%2$s). De app kan pas worden gebruikt na een update - tik op Nu bijwerken om die te installeren.</string>
     <string name="plug_force_update_unrecognised_message">Deze build (v%1$s) is geen gepubliceerde Lumora-release. Installeer de officiële release (v%2$s) om de app te blijven gebruiken.</string>
     <string name="plug_update_now">Nu bijwerken</string>
-    <string name="plug_update_dismiss">Sluiten</string>
     <string name="plug_downloading_update">Update downloaden…</string>
     <string name="plug_update_download_failed">Downloaden van update mislukt</string>
     <string name="plug_backup_exported">Back-up geëxporteerd</string>

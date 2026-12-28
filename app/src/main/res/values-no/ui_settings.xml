@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s er tilgjengelig.\nGjeldende: v%2$s\n\n%3$s</string>
     <string name="sett_later">Senere</string>
     <string name="sett_latest_version">Du har den nyeste versjonen</string>
-    <string name="sett_update_checks">Se automatisk etter oppdateringer</string>
-    <string name="sett_update_checks_caption">Vis et varsel når en nyere utgivelse er tilgjengelig - et bygg som må oppdateres, eller som ligger mer enn 10 utgivelser bak, får fortsatt beskjed</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Scrobble det du ser til trakt.tv, og hold sett-statusen i takt på tvers av enhetene dine.</string>
     <string name="trakt_not_configured">Dette bygget har ingen Trakt-påloggingsdetaljer innebygd.</string>

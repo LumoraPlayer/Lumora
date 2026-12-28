@@ -43,6 +43,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -131,15 +132,6 @@ internal const val PREF_WYZIE_KEY = "subtitle_wyzie_key"
  *  isn't a published release at all is blocked by the same screen regardless of distance;
  *  only a check that couldn't read the release list (offline) blocks nothing. */
 private const val FORCE_UPDATE_RELEASES_BEHIND = 50
-/** More than this many releases behind, the automatic-checks switch is turned back on (the
- *  Settings box ticks itself again) and the banner returns even for a version the user
- *  dismissed - deep staleness outweighs the silences, short of the mandatory block above. */
-private const val RE_ALERT_UPDATE_RELEASES_BEHIND = 10
-/** Automatic update checks: the launch-time banner offering a newer release. On by default;
- *  the banner's Dismiss switches it off (same as unticking the Settings box), and it never
- *  disables the mandatory-update block above - that check still runs, so a build that must
- *  update is still told so. */
-internal const val PREF_UPDATE_CHECKS = "update_checks_enabled"
 /** How long after launch the "is the guide stale?" check waits before it asks.
  *
  *  The check itself is a cheap read, but what it can trigger is a full XMLTV download and
@@ -1051,9 +1043,6 @@ class MainActivity : AppCompatActivity() {
     // exact category name doesn't necessarily line up with the sidebar's merged rows).
     // Takes priority over selectedCategoryIds in applyCategoryFilter when set.
     internal var selectedShelfItems: List<Channel>? = null
-    /** Last Films/Series category or shelf selection, per tab, so leaving and returning
-     *  lands where the user was instead of rebuilding the default shelves. */
-    internal val vodTabSelections = mutableMapOf<Int, VodTabSelection>()
     // ── DB-backed VOD grid paging ───────────────────
     // The grid under the Films/Series tabs pages through catalog_channels instead of
     // filtering a resident list. These remember what the current grid is showing.
@@ -1065,6 +1054,7 @@ class MainActivity : AppCompatActivity() {
     internal var vodGridTotal: Int = 0
     internal var vodGridLoading: Boolean = false
     internal var vodGridItems: MutableList<Channel> = mutableListOf()
+
     /** Bumped by every applyCategoryFilter() run. Each run filters the whole catalog on a
      *  background dispatcher, and nothing cancels the run a fast category switch just
      *  superseded - two in flight can resume in either order, so without this the *older*
@@ -1631,6 +1621,12 @@ class MainActivity : AppCompatActivity() {
         progressFor = { item -> vodProgressById[item.id] },
         isWatched = { item -> isItemWatched(item) }
     ) { item -> playItem(item) }
+    /** Recycler adapters for the Films/Series pane: the personal lead shelf (Continue
+     *  Watching / Next Up / Favourites) followed by the paged poster grid. Both are
+     *  ConcatAdapters so the personal row scrolls away with the grid while the grid keeps
+     *  its own list/paging state. */
+    internal val seriesGridRecyclerAdapter = ConcatAdapter(seriesShelfAdapter, seriesGridAdapter)
+    internal val filmsGridRecyclerAdapter = ConcatAdapter(filmsShelfAdapter, filmsGridAdapter)
     internal val tmdbClient = com.lumora.data.remote.tmdb.TmdbClient()
     /** Discover tile id -> short badge naming the sources that already carry the title.
      *  Filled by loadDiscover() off the main thread; empty means "not in your library". */
@@ -2198,10 +2194,9 @@ class MainActivity : AppCompatActivity() {
      *  Shown as the out-of-date line above the tab bar (see [showUpdateBanner]) rather than
      *  as a modal dialog: the notice only says "this build is out of date", and a line keeps
      *  the app usable underneath instead of claiming the whole screen for it. The banner
-     *  auto-hides after [UPDATE_BANNER_AUTO_HIDE_MS] if Update is not pressed; automatic
-     *  checks can still be switched off in Settings. The mandatory-update cases are decided
-     *  first and are not affected by that, and a build more than
-     *  [RE_ALERT_UPDATE_RELEASES_BEHIND] releases behind re-arms the check anyway.
+     *  auto-hides after [UPDATE_BANNER_AUTO_HIDE_MS] if Update is not pressed; there is no
+     *  manual dismiss or update-checks toggle that can silence newer releases. The
+     *  mandatory-update cases are decided first.
      *
      *  Never on the car screen: the banner would sit on top of the driving warning, where a
      *  rotary head unit has one focused button and it is "Update" - and that route ends in the
@@ -2227,20 +2222,6 @@ class MainActivity : AppCompatActivity() {
                 info.isUnrecognisedBuild -> showForceUpdateBlock(info, unrecognised = true)
                 !info.isUpdateAvailable -> return@launch
                 behind != null && behind >= FORCE_UPDATE_RELEASES_BEHIND -> showForceUpdateBlock(info)
-                // Too far behind to stay silent: the checks switch is turned back on (which
-                // also ticks the Settings box again) and the banner returns even when the
-                // user had switched the checks off themselves. Still before the optional
-                // silence below.
-                behind != null && behind > RE_ALERT_UPDATE_RELEASES_BEHIND -> {
-                    if (!prefs.getBoolean(PREF_UPDATE_CHECKS, true)) {
-                        prefs.edit().putBoolean(PREF_UPDATE_CHECKS, true).apply()
-                    }
-                    showUpdateBanner(info)
-                }
-                // The optional notice: switched off in Settings. Deliberately after the
-                // blocks and the re-alert - those are what must not be silenceable, and the
-                // check keeps running for them either way.
-                !prefs.getBoolean(PREF_UPDATE_CHECKS, true) -> return@launch
                 else -> showUpdateBanner(info)
             }
         }
@@ -2923,8 +2904,11 @@ class MainActivity : AppCompatActivity() {
     /** Focuses a list's first row once it has been laid out - a single requestFocus() right
      *  after submitList() lands before the new items exist and silently no-ops. */
     internal fun focusFirstItemWhenReady(list: RecyclerView) {
-        fun attempt(): Boolean =
-            list.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() == true
+        fun attempt(): Boolean {
+            val itemView = list.findViewHolderForAdapterPosition(0)?.itemView ?: return false
+            val target = com.lumora.ui.firstFocusableControl(itemView) ?: itemView
+            return target.requestFocus()
+        }
         list.post { if (!attempt()) list.post { attempt() } }
     }
 
@@ -2942,12 +2926,24 @@ class MainActivity : AppCompatActivity() {
         fun attempt(remaining: Int) {
             val count = list.adapter?.itemCount ?: 0
             if (count > 0) {
-                val target = position.coerceIn(0, count - 1)
+                // Films/Series grids carry the personal shelf at adapter position 0 when it
+                // is showing; grid positions are offset by that header.
+                val headerOffset = when (list.id) {
+                    R.id.seriesContent -> seriesShelfAdapter.itemCount
+                    R.id.filmsContent -> filmsShelfAdapter.itemCount
+                    else -> 0
+                }
+                val gridCount = (count - headerOffset).coerceAtLeast(1)
+                val target = position.coerceIn(0, gridCount - 1) + headerOffset
                 list.scrollToPosition(target)
                 list.post {
                     val view = list.layoutManager?.findViewByPosition(target)
-                    if (view?.requestFocus() != true) {
-                        if (remaining > 0) list.post { attempt(remaining - 1) } else focusSelectedSidebarRow()
+                    if (view != null && (com.lumora.ui.firstFocusableControl(view)?.requestFocus() == true ||
+                            view.requestFocus())) return@post
+                    if (remaining > 0) {
+                        list.post { attempt(remaining - 1) }
+                    } else {
+                        focusSelectedSidebarRow()
                     }
                 }
                 return
@@ -3792,12 +3788,4 @@ internal fun List<Channel>.indexOfChannel(channel: Channel): Int {
     return indexOfFirst { it === channel || it.id == id }
 }
 
-/** One Films/Series selection, kept per tab so returning to the tab lands on the category
- *  or shelf the user left instead of the default shelves. */
-internal class VodTabSelection(
-    val rowId: String?,
-    val categoryIds: Set<String>?,
-    val brandIds: Set<String>?,
-    val label: String?,
-    val shelfItems: List<Channel>?,
-)
+

@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">A Lumora v%1$s elérhető.\nJelenlegi: v%2$s\n\n%3$s</string>
     <string name="sett_later">Később</string>
     <string name="sett_latest_version">A legújabb verziót használja</string>
-    <string name="sett_update_checks">Frissítések automatikus keresése</string>
-    <string name="sett_update_checks_caption">Értesítés megjelenítése, ha újabb kiadás érhető el - a kötelező frissítésű összeállítás, illetve a több mint 10 kiadással lemaradó összeállítás is kap értesítést</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Scrobble-olja a nézéseit a trakt.tv-re, és tartsa szinkronban a megtekintett állapotot az eszközei között.</string>
     <string name="trakt_not_configured">Ez az összeállítás nem tartalmaz beépített Trakt-hitelesítő adatokat.</string>

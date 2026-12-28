@@ -231,7 +231,5 @@
     <string name="sett_start_screen">Ouvrir l\'application sur</string>
     <string name="sett_start_screen_row">%1$s  ·  %2$s</string>
     <string name="sett_start_screen_caption">S\'applique à la prochaine ouverture de l\'application</string>
-    <string name="sett_update_checks">Rechercher automatiquement les mises à jour</string>
-    <string name="sett_update_checks_caption">Afficher un avis lorsqu\'une version plus récente est disponible - une version qui doit être mise à jour, ou qui a plus de 10 versions de retard, est de toute façon avertie.</string>
     <string name="trakt" translatable="false">Trakt</string>
 </resources>

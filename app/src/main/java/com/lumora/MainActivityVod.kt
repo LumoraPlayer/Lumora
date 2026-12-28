@@ -814,6 +814,10 @@ internal suspend fun MainActivity.applyVodTabFilter(
     val sourceIds = selectedBrandChannelIds
     val rowId = selectedRowId
     val shelfItems = selectedShelfItems
+    // Personal lead shelf (Continue Watching / Next Up / Favourites) sits at the top of the
+    // default All poster view, like the old shelves landing; filtered category grids and
+    // special rows keep only their posters. Done before the special-row early returns below.
+    updateVodPersonalHeader(tab, shelves, show = isVodAllGridSelected())
     val emptyIcon = if (tab == 1) R.drawable.ic_series else R.drawable.ic_films
     // If the grid had focus, the empty state replaces the thing under the D-pad and the
     // action has to take it. A category picked from the rail leaves focus in the rail.
@@ -851,7 +855,7 @@ internal suspend fun MainActivity.applyVodTabFilter(
             vodGridType = null
             adapter.replaceAll(emptyList())
             setGridSpan(recycler, adapter, topTarget)
-            recycler.bindAdapterIfChanged(adapter)
+            bindVodGridAdapter(recycler, adapter)
             recycler.scrollToPosition(0)
             showCategoryEmpty()
             return
@@ -859,7 +863,7 @@ internal suspend fun MainActivity.applyVodTabFilter(
         hideContentEmptyState(restoreFocusTo = recycler)
         vodGridType = null
         setGridSpan(recycler, adapter, topTarget)
-        recycler.bindAdapterIfChanged(adapter)
+        bindVodGridAdapter(recycler, adapter)
         adapter.replaceAll(items)
         recycler.scrollToPosition(0)
     }
@@ -936,6 +940,51 @@ internal suspend fun MainActivity.applyVodTabFilter(
     }
 }
 
+/** The personal lead shelf rows (combined For You, or old separate Continue Watching /
+ *  Next Up / Favourites rows) from a tab's shelf list - never the Newest preview or
+ *  category shelves, which the new poster grid renders itself. */
+internal fun MainActivity.personalVodShelves(shelves: List<ContentShelf>): List<ContentShelf> {
+    val titles = setOf(
+        getString(R.string.shelf_for_you),
+        getString(R.string.category_continue_watching),
+        getString(R.string.category_next_up),
+        getString(R.string.category_favourites),
+    )
+    return shelves.filter { it.sections != null || it.title in titles }
+}
+
+/** True when the tab's own poster grid is showing the default All view (no category or
+ *  special row selected), which is where the personal lead shelf belongs. A saved
+ *  Newest selection also resolves to the whole-catalogue grid. */
+internal fun MainActivity.isVodAllGridSelected(): Boolean =
+    (selectedRowId == null || selectedRowId == NEWEST_CATEGORY_ID) &&
+        selectedCategoryIds.isNullOrEmpty() &&
+        selectedBrandChannelIds.isNullOrEmpty() &&
+        selectedShelfItems == null
+
+/**
+ * Updates the personal shelf at the top of a Films/Series grid. The shelf and grid share
+ * one ConcatAdapter/RecyclerView so the personal row scrolls away with the posters instead
+ * of staying pinned. Hidden (empty header) on filtered category grids and Discover-backed
+ * fallback tabs.
+ */
+internal fun MainActivity.updateVodPersonalHeader(
+    tab: Int,
+    shelves: List<ContentShelf>,
+    show: Boolean,
+    onCommitted: (() -> Unit)? = null
+) {
+    val shelfAdapter = if (tab == 1) seriesShelfAdapter else filmsShelfAdapter
+    val recycler = if (tab == 1) binding.seriesContent else binding.filmsContent
+    val rows = if (show) personalVodShelves(shelves) else emptyList()
+    shelfAdapter.submitList(rows) {
+        (recycler.layoutManager as? androidx.recyclerview.widget.GridLayoutManager)
+            ?.spanSizeLookup?.invalidateSpanIndexCache()
+        recycler.requestLayout()
+        onCommitted?.invoke()
+    }
+}
+
 /**
  * Binds a Films/Series pane to its poster grid immediately and, when the grid is still
  * empty, fills it with the cached Newest preview. Used on first paint so the tab opens as
@@ -947,7 +996,7 @@ internal fun MainActivity.bindVodGridPreview(tab: Int, replacePreview: Boolean =
     val adapter = if (tab == 1) seriesGridAdapter else filmsGridAdapter
     val topTarget = if (tab == 1) R.id.tabSeries else R.id.tabFilms
     setGridSpan(recycler, adapter, topTarget)
-    recycler.bindAdapterIfChanged(adapter)
+    bindVodGridAdapter(recycler, adapter)
     if (!replacePreview && adapter.currentList.isNotEmpty()) return
     val shelves = if (tab == 1) seriesShelves else filmShelves
     val preview = shelves.firstOrNull { it.categoryId == NEWEST_CATEGORY_ID }?.safeItems
@@ -996,7 +1045,7 @@ private suspend fun MainActivity.openVodGrid(
         vodGridTotal = 0
         adapter.replaceAll(emptyList())
         setGridSpan(recycler, adapter, topTarget)
-        recycler.bindAdapterIfChanged(adapter)
+        bindVodGridAdapter(recycler, adapter)
         recycler.scrollToPosition(0)
         if (hasShelves) {
             showContentEmptyState(
@@ -1022,7 +1071,7 @@ private suspend fun MainActivity.openVodGrid(
 
     hideContentEmptyState(restoreFocusTo = recycler)
     setGridSpan(recycler, adapter, topTarget)
-    recycler.bindAdapterIfChanged(adapter)
+    bindVodGridAdapter(recycler, adapter)
     adapter.replaceAll(first)
     recycler.scrollToPosition(0)
 }
@@ -1033,7 +1082,12 @@ internal fun MainActivity.maybeLoadMoreVodGrid(recycler: androidx.recyclerview.w
     if ((type == MediaType.SERIES && activeTab != 1) || (type == MediaType.MOVIE && activeTab != 2)) return
     if (vodGridLoading || vodGridOffset >= vodGridTotal) return
     val adapter = if (type == MediaType.SERIES) seriesGridAdapter else filmsGridAdapter
-    if (recycler.adapter !== adapter) return
+    val boundAdapter = when (recycler.id) {
+        R.id.seriesContent -> seriesGridRecyclerAdapter
+        R.id.filmsContent -> filmsGridRecyclerAdapter
+        else -> adapter
+    }
+    if (recycler.adapter !== boundAdapter) return
     vodGridLoading = true
     val generation = categoryFilterGeneration
     val startOffset = vodGridOffset

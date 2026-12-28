@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s 已发布。\n当前版本：v%2$s\n\n%3$s</string>
     <string name="sett_later">稍后</string>
     <string name="sett_latest_version">您已使用最新版本</string>
-    <string name="sett_update_checks">自动检查更新</string>
-    <string name="sett_update_checks_caption">有新版本可用时显示通知 —— 必须更新的版本，或落后超过 10 个版本的版本，仍会收到通知</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">将您观看的内容记录到 trakt.tv，并让各设备上的已观看状态保持同步。</string>
     <string name="trakt_not_configured">此版本未内置 Trakt 凭据。</string>

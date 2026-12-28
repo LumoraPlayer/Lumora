@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s відстає на %3$d версій від останнього випуску (v%2$s). Застосунком не можна користуватися, доки його не оновлено — торкніться «Оновити зараз», щоб установити оновлення.</string>
     <string name="plug_force_update_unrecognised_message">Ця збірка (v%1$s) не є опублікованим випуском Lumora. Установіть офіційний випуск (v%2$s), щоб і далі користуватися застосунком.</string>
     <string name="plug_update_now">Оновити зараз</string>
-    <string name="plug_update_dismiss">Закрити</string>
     <string name="plug_downloading_update">Завантаження оновлення…</string>
     <string name="plug_update_download_failed">Не вдалося завантажити оновлення</string>
     <string name="plug_backup_exported">Резервну копію експортовано</string>

@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s ma zaległość %3$d wersji względem najnowszego wydania (v%2$s). Aplikacji nie można używać, dopóki nie zostanie zaktualizowana - dotknij Aktualizuj teraz, aby ją zainstalować.</string>
     <string name="plug_force_update_unrecognised_message">Ta kompilacja (v%1$s) nie jest opublikowanym wydaniem Lumory. Zainstaluj oficjalne wydanie (v%2$s), aby dalej korzystać z aplikacji.</string>
     <string name="plug_update_now">Aktualizuj teraz</string>
-    <string name="plug_update_dismiss">Odrzuć</string>
     <string name="plug_downloading_update">Pobieranie aktualizacji…</string>
     <string name="plug_update_download_failed">Nie udało się pobrać aktualizacji</string>
     <string name="plug_backup_exported">Wyeksportowano kopię zapasową</string>

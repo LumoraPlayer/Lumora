@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s नवीनतम रिलीज़ (v%2$s) से %3$d संस्करण पीछे है। अपडेट होने तक ऐप का उपयोग नहीं किया जा सकता - इंस्टॉल करने के लिए अभी अपडेट करें पर टैप करें।</string>
     <string name="plug_force_update_unrecognised_message">यह बिल्ड (v%1$s) कोई प्रकाशित Lumora रिलीज़ नहीं है। ऐप का उपयोग जारी रखने के लिए आधिकारिक रिलीज़ (v%2$s) इंस्टॉल करें।</string>
     <string name="plug_update_now">अभी अपडेट करें</string>
-    <string name="plug_update_dismiss">खारिज करें</string>
     <string name="plug_downloading_update">अपडेट डाउनलोड हो रहा है…</string>
     <string name="plug_update_download_failed">अपडेट डाउनलोड विफल</string>
     <string name="plug_backup_exported">बैकअप निर्यात हो गया</string>

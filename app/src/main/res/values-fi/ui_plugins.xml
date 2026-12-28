@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s on %3$d versiota uusimman julkaisun (v%2$s) jäljessä. Sovellusta ei voi käyttää ennen päivitystä - napauta Päivitä nyt asentaaksesi sen.</string>
     <string name="plug_force_update_unrecognised_message">Tämä koontiversio (v%1$s) ei ole virallinen Lumora-julkaisu. Asenna virallinen julkaisu (v%2$s), jotta voit jatkaa sovelluksen käyttöä.</string>
     <string name="plug_update_now">Päivitä nyt</string>
-    <string name="plug_update_dismiss">Ohita</string>
     <string name="plug_downloading_update">Ladataan päivitystä…</string>
     <string name="plug_update_download_failed">Päivityksen lataus epäonnistui</string>
     <string name="plug_backup_exported">Varmuuskopio viety</string>

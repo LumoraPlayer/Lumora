@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">يتخلف Lumora v%1$s بـ %3$d إصدارات عن أحدث إصدار (v%2$s). لا يمكن استخدام التطبيق حتى يُحدَّث - انقر «تحديث الآن» لتثبيته.</string>
     <string name="plug_force_update_unrecognised_message">هذه البنية (v%1$s) ليست إصداراً منشوراً من Lumora. ثبّت الإصدار الرسمي (v%2$s) لمواصلة استخدام التطبيق.</string>
     <string name="plug_update_now">تحديث الآن</string>
-    <string name="plug_update_dismiss">تجاهل</string>
     <string name="plug_downloading_update">جارٍ تنزيل التحديث…</string>
     <string name="plug_update_download_failed">فشل تنزيل التحديث</string>
     <string name="plug_backup_exported">تم تصدير النسخة الاحتياطية</string>

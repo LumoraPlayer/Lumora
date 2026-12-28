@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s ya está disponible.\nActual: v%2$s\n\n%3$s</string>
     <string name="sett_later">Más tarde</string>
     <string name="sett_latest_version">Tiene la última versión</string>
-    <string name="sett_update_checks">Buscar actualizaciones automáticamente</string>
-    <string name="sett_update_checks_caption">Mostrar un aviso cuando haya una versión más reciente disponible: las compilaciones que deban actualizarse o que estén más de 10 versiones por detrás seguirán recibiendo el aviso</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Haga scrobble en trakt.tv de lo que ve y mantenga el estado de vistos sincronizado entre sus dispositivos.</string>
     <string name="trakt_not_configured">Esta compilación no incluye credenciales de Trakt.</string>

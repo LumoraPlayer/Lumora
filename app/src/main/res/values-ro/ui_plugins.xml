@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s este cu %3$d versiuni în urma celei mai recente lansări (v%2$s). Aplicația nu poate fi folosită până nu este actualizată - atingeți Actualizează acum pentru a o instala.</string>
     <string name="plug_force_update_unrecognised_message">Această versiune (v%1$s) nu este o lansare publicată de Lumora. Instalați versiunea oficială (v%2$s) pentru a continua să folosiți aplicația.</string>
     <string name="plug_update_now">Actualizează acum</string>
-    <string name="plug_update_dismiss">Închide</string>
     <string name="plug_downloading_update">Se descarcă actualizarea…</string>
     <string name="plug_update_download_failed">Descărcarea actualizării a eșuat</string>
     <string name="plug_backup_exported">Backup exportat</string>

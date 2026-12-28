@@ -78,6 +78,14 @@ class PosterGridAdapter(
     var spanCount: Int = 1
     var topRowFocusUpTargetId: Int = View.NO_ID
 
+    /** Number of leading header items in this RecyclerView's adapter (the personal shelf
+     *  on Films/Series). Keeps grid-position checks correct when the header is shown. */
+    var headerItemCountProvider: (() -> Int)? = null
+
+    /** Focus target for DPAD_UP from the grid's first row - the top of the personal shelf
+     *  when one is shown, otherwise null and the tab/search target is used. */
+    var topHeaderFocusProvider: (() -> View?)? = null
+
     /** View focused when DPAD_LEFT is pressed from the first column, for a grid that sits
      *  beside something rather than at the screen edge (the Discover search overlay's grid,
      *  with the keyboard to its left). Same reason as [topRowFocusUpTargetId]: default focus
@@ -166,9 +174,20 @@ class PosterGridAdapter(
             itemView.setOnKeyListener { v, keyCode, event ->
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) {
                     val pos = bindingAdapterPosition
+                    val headerCount = headerItemCountProvider?.invoke() ?: 0
+                    // bindingAdapterPosition is the grid-local position on some RecyclerView
+                    // versions and the ConcatAdapter position on others; accept either.
+                    val onTopGridRow = pos in 0 until spanCount ||
+                        (headerCount > 0 && pos - headerCount in 0 until spanCount)
                     if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP &&
-                        topRowFocusUpTargetId != View.NO_ID && pos in 0 until spanCount
+                        topRowFocusUpTargetId != View.NO_ID && onTopGridRow
                     ) {
+                        val headerTarget = topHeaderFocusProvider?.invoke()
+                        if (headerTarget != null && headerTarget.isShown &&
+                            headerTarget.requestFocus()
+                        ) {
+                            return@setOnKeyListener true
+                        }
                         val target = v.rootView.findViewById<View>(topRowFocusUpTargetId)
                         // Only claim the key if focus actually moved. Swallowing it on a
                         // failed requestFocus (target detached, not yet laid out, nothing

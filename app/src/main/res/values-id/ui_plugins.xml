@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s tertinggal %3$d versi dari rilis terbaru (v%2$s). Aplikasi tidak dapat digunakan sampai diperbarui - ketuk Perbarui sekarang untuk memasangnya.</string>
     <string name="plug_force_update_unrecognised_message">Build ini (v%1$s) bukan rilis Lumora yang diterbitkan. Pasang rilis resmi (v%2$s) untuk terus menggunakan aplikasi.</string>
     <string name="plug_update_now">Perbarui sekarang</string>
-    <string name="plug_update_dismiss">Abaikan</string>
     <string name="plug_downloading_update">Mengunduh pembaruan…</string>
     <string name="plug_update_download_failed">Unduhan pembaruan gagal</string>
     <string name="plug_backup_exported">Cadangan diekspor</string>

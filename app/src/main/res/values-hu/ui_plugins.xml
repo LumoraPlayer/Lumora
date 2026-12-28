@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">A Lumora v%1$s %3$d verzióval van lemaradva a legújabb kiadás (v%2$s) mögött. Az alkalmazás nem használható, amíg nem frissül - koppintson a Frissítés most elemre a telepítéshez.</string>
     <string name="plug_force_update_unrecognised_message">Ez az összeállítás (v%1$s) nem közzétett Lumora-kiadás. A használat folytatásához telepítse a hivatalos kiadást (v%2$s).</string>
     <string name="plug_update_now">Frissítés most</string>
-    <string name="plug_update_dismiss">Elvetés</string>
     <string name="plug_downloading_update">Frissítés letöltése…</string>
     <string name="plug_update_download_failed">A frissítés letöltése nem sikerült</string>
     <string name="plug_backup_exported">Biztonsági mentés exportálva</string>

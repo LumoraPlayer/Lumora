@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Доступна Lumora v%1$s.\nПоточна: v%2$s\n\n%3$s</string>
     <string name="sett_later">Пізніше</string>
     <string name="sett_latest_version">У вас остання версія</string>
-    <string name="sett_update_checks">Автоматично перевіряти оновлення</string>
-    <string name="sett_update_checks_caption">Показувати повідомлення, коли доступний новіший випуск — про збірку, яка мусить оновитися або відстає більш ніж на 10 випусків, все одно повідомлять</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Передавайте переглянуте на trakt.tv і синхронізуйте позначки перегляду між пристроями.</string>
     <string name="trakt_not_configured">У цій збірці немає вбудованих облікових даних Trakt.</string>

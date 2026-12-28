@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s este disponibilă.\nActuală: v%2$s\n\n%3$s</string>
     <string name="sett_later">Mai târziu</string>
     <string name="sett_latest_version">Aveți cea mai recentă versiune</string>
-    <string name="sett_update_checks">Verifică automat actualizările</string>
-    <string name="sett_update_checks_caption">Afișează o notificare când este disponibilă o lansare mai nouă - o versiune care trebuie actualizată sau care rămâne cu peste 10 lansări în urmă este tot anunțată</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Înregistrați (scrobble) ce vizionați pe trakt.tv și păstrați starea de vizionare sincronizată pe toate dispozitivele dvs.</string>
     <string name="trakt_not_configured">Această versiune nu are credențiale Trakt incluse.</string>

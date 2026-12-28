@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s mevcut.\nMevcut sürüm: v%2$s\n\n%3$s</string>
     <string name="sett_later">Daha sonra</string>
     <string name="sett_latest_version">En son sürümdesiniz</string>
-    <string name="sett_update_checks">Güncellemeleri otomatik kontrol et</string>
-    <string name="sett_update_checks_caption">Daha yeni bir sürüm mevcut olduğunda bildirim göster - güncellemesi zorunlu olan veya 10 sürümden fazla geride kalan bir derleme yine de bu konuda uyarılır</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">İzlediklerinizi trakt.tv\'ye kaydedin ve izleme durumunu cihazlarınız arasında eşitleyin.</string>
     <string name="trakt_not_configured">Bu derlemede Trakt kimlik bilgileri derlenmemiş.</string>

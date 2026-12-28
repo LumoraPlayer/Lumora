@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s, en son sürümün (v%2$s) %3$d sürüm gerisinde. Uygulama güncellenene kadar kullanılamaz - yüklemek için Şimdi güncelle\'ye dokunun.</string>
     <string name="plug_force_update_unrecognised_message">Bu derleme (v%1$s) yayımlanmış bir Lumora sürümü değil. Uygulamayı kullanmaya devam etmek için resmi sürümü (v%2$s) yükleyin.</string>
     <string name="plug_update_now">Şimdi güncelle</string>
-    <string name="plug_update_dismiss">Yoksay</string>
     <string name="plug_downloading_update">Güncelleme indiriliyor…</string>
     <string name="plug_update_download_failed">Güncelleme indirilemedi</string>
     <string name="plug_backup_exported">Yedek dışa aktarıldı</string>

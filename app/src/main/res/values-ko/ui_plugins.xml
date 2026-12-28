@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s은(는) 최신 릴리스보다 %3$d개 버전 뒤처져 있습니다(v%2$s). 업데이트하기 전까지 앱을 사용할 수 없습니다 - 지금 업데이트를 눌러 설치하세요.</string>
     <string name="plug_force_update_unrecognised_message">이 빌드(v%1$s)는 공개된 Lumora 릴리스가 아닙니다. 계속 앱을 사용하려면 공식 릴리스(v%2$s)를 설치하세요.</string>
     <string name="plug_update_now">지금 업데이트</string>
-    <string name="plug_update_dismiss">닫기</string>
     <string name="plug_downloading_update">업데이트 다운로드 중…</string>
     <string name="plug_update_download_failed">업데이트 다운로드 실패</string>
     <string name="plug_backup_exported">백업을 내보냈습니다</string>

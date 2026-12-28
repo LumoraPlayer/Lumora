@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s tersedia.\nSaat ini: v%2$s\n\n%3$s</string>
     <string name="sett_later">Nanti</string>
     <string name="sett_latest_version">Anda menggunakan versi terbaru</string>
-    <string name="sett_update_checks">Periksa pembaruan secara otomatis</string>
-    <string name="sett_update_checks_caption">Tampilkan pemberitahuan saat rilis yang lebih baru tersedia - build yang wajib diperbarui, atau tertinggal lebih dari 10 rilis, tetap akan diberi tahu</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">Catat tayangan yang Anda tonton ke trakt.tv dan jaga status tontonan tetap selaras di seluruh perangkat Anda.</string>
     <string name="trakt_not_configured">Build ini tidak menyertakan kredensial Trakt.</string>

@@ -333,39 +333,8 @@ internal fun MainActivity.takeStartScreen(): String? {
 internal fun MainActivity.canApplyStartScreen(screen: String?): Boolean =
     screen != null && activeTab == 0 && !showingHome && !showingDiscover && !showingSports
 
-/** Last Films/Series sidebar row, persisted across restarts. The match/source ids are
- *  re-resolved from the fresh row after the tab's categories are built, so a catalogue
- *  change cannot restore a stale filter. */
-private const val VOD_LAST_ROW_PREFIX = "vod_last_row_"
-
-internal fun vodLastRowKey(tab: Int) = "$VOD_LAST_ROW_PREFIX$tab"
-
-/** Remembers the current Films/Series category/shelf before the tab goes away. Called from
- *  selectTab before the active tab changes; other paths that clear the selection call
- *  persistVodSelectionPref() directly. */
-internal fun MainActivity.rememberVodSelection() {
-    val tab = activeTab
-    if (tab != 1 && tab != 2) return
-    vodTabSelections[tab] = VodTabSelection(
-        rowId = selectedRowId,
-        categoryIds = selectedCategoryIds,
-        brandIds = selectedBrandChannelIds,
-        label = selectedCategoryLabel,
-        shelfItems = selectedShelfItems,
-    )
-    persistVodSelectionPref()
-}
-
-/** Writes only the row id: that is enough to restore a category after a restart, and the
- *  fresh row supplies the current ids/counts when the tab is re-entered. */
-internal fun MainActivity.persistVodSelectionPref() {
-    if (activeTab != 1 && activeTab != 2) return
-    prefs.edit().putString(vodLastRowKey(activeTab), selectedRowId.orEmpty()).apply()
-}
-
-/** Last Live TV sidebar row, persisted across restarts (the Live counterpart of
- *  [persistVodSelectionPref]): without it every launch landed on the default bucket
- *  instead of the category the viewer actually browses. */
+/** Last Live TV sidebar row, persisted across restarts: without it every launch landed on
+ *  the default bucket instead of the category the viewer actually browses. */
 private const val PREF_LIVE_LAST_ROW = "live_last_row"
 
 internal fun MainActivity.persistLiveSelectionPref() {
@@ -410,9 +379,6 @@ private fun MainActivity.homeCategoryRowFor(rows: List<CategoryFilter>, channel:
 }
 
 internal fun MainActivity.selectTab(index: Int) {
-    // Capture the current Films/Series selection before anything is cleared. On a same-tab
-    // press this also keeps the category the user is on instead of snapping back to shelves.
-    rememberVodSelection()
     // Also captured before activeTab moves: a selectTab(0) while Live is already on screen is
     // a re-entry under the viewer (a catalog load landing, classifyAndShow re-entering the
     // tab), not the user walking to Live TV - the guide's scroll and focus are theirs then,
@@ -501,26 +467,14 @@ internal fun MainActivity.selectTab(index: Int) {
         return
     }
 
+    // Selecting Films or Series always lands on the default "All" grid (with its personal
+    // Continue Watching / Next Up / Favourites bar); a previously chosen category is not
+    // restored, so the tab never opens on a filtered grid without that bar.
     selectedCategoryIds = null
     selectedBrandChannelIds = null
     selectedRowId = null
     selectedCategoryLabel = null
     selectedShelfItems = null
-    if (index == 1 || index == 2) {
-        val saved = vodTabSelections[index]
-        if (saved != null) {
-            selectedRowId = saved.rowId
-            selectedCategoryIds = saved.categoryIds
-            selectedBrandChannelIds = saved.brandIds
-            selectedCategoryLabel = saved.label
-            selectedShelfItems = saved.shelfItems
-        } else {
-            // First visit since the process started: the row id survives in prefs, and the
-            // ids/label are re-resolved below against the categories actually built now.
-            val row = prefs.getString(vodLastRowKey(index), "").orEmpty()
-            if (row.isNotEmpty()) selectedRowId = row
-        }
-    }
     expandedGroupKeys.clear()
     // Preserve the current frame while the incoming tab builds. Blanking to the spinner
     // on every switch made even warm, cached tabs feel like a reload (on this device the
@@ -601,7 +555,6 @@ internal fun MainActivity.selectTab(index: Int) {
                 selectedCategoryIds = null
                 selectedBrandChannelIds = null
                 selectedCategoryLabel = null
-                prefs.edit().remove(vodLastRowKey(index)).apply()
             } else {
                 selectedCategoryLabel = row.name
                 selectedBrandChannelIds = row.channelIds.ifEmpty { null }
@@ -636,8 +589,8 @@ internal fun MainActivity.selectTab(index: Int) {
         mainHandler.removeCallbacks(showDelayedLoading)
         if (index == 0) {
             // The viewer's own last Live row wins when it still exists (persisted in
-            // onCategorySelected, like the VOD tabs): relaunching should reopen the
-            // category they browse, not the house default below.
+            // onCategorySelected): relaunching should reopen the category they browse,
+            // not the house default below.
             val savedLiveRowId = prefs.getString(PREF_LIVE_LAST_ROW, "").orEmpty()
             val savedLiveRow = savedLiveRowId.takeIf { it.isNotEmpty() }
                 ?.let { savedId -> categories.firstOrNull { it.id == savedId } }
@@ -857,6 +810,25 @@ internal fun MainActivity.setupChannelList() {
     binding.liveContent.layoutManager = LinearLayoutManager(this)
     binding.seriesContent.layoutManager = LinearLayoutManager(this)
     binding.filmsContent.layoutManager = LinearLayoutManager(this)
+    // ConcatAdapter(header, grid) is created on the Activity: the header is the personal
+    // shelf (Continue Watching / Next Up / Favourites) while on the default All view, and
+    // the grid follows it in the same scroll container.
+    seriesGridAdapter.topHeaderFocusProvider = {
+        if (seriesShelfAdapter.itemCount == 0) {
+            null
+        } else {
+            binding.seriesContent.findViewHolderForAdapterPosition(0)?.itemView
+                ?.let { com.lumora.ui.firstFocusableControl(it) }
+        }
+    }
+    filmsGridAdapter.topHeaderFocusProvider = {
+        if (filmsShelfAdapter.itemCount == 0) {
+            null
+        } else {
+            binding.filmsContent.findViewHolderForAdapterPosition(0)?.itemView
+                ?.let { com.lumora.ui.firstFocusableControl(it) }
+        }
+    }
     binding.categorySidebar.layoutManager = LinearLayoutManager(this)
     // The rail is rewritten on every catalogue/category rebuild, sometimes twice in a frame
     // while the TV's guide is importing. Change animations kept a detached row parented for

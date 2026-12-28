@@ -76,7 +76,6 @@ class BackupSettingsTest {
         assertEquals(SettingType.BOOLEAN, BACKED_UP_SETTINGS["player_match_frame_rate"])
         assertEquals(SettingType.INT, BACKED_UP_SETTINGS["subtitle_text_size"])
         assertEquals(SettingType.INT, BACKED_UP_SETTINGS["av_offset_ms"])
-        assertEquals(SettingType.BOOLEAN, BACKED_UP_SETTINGS["update_checks_enabled"])
         // Local profiles travel with the settings; a restored install keeps its viewers.
         assertEquals(SettingType.BOOLEAN, BACKED_UP_SETTINGS["user_profiles_enabled"])
         assertEquals(SettingType.STRING, BACKED_UP_SETTINGS["user_profiles_json"])

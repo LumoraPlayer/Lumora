@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s उपलब्ध है।\nवर्तमान: v%2$s\n\n%3$s</string>
     <string name="sett_later">बाद में</string>
     <string name="sett_latest_version">आप नवीनतम संस्करण पर हैं</string>
-    <string name="sett_update_checks">स्वतः अपडेट जाँचें</string>
-    <string name="sett_update_checks_caption">नया रिलीज़ उपलब्ध होने पर सूचना दिखाएँ - जिस बिल्ड को अपडेट करना ज़रूरी है, या जो 10 से अधिक रिलीज़ पीछे है, उसे फिर भी सूचित किया जाता है</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">आप जो देखते हैं उसे trakt.tv पर स्क्रॉबल करें और देखे गए की स्थिति अपने सभी डिवाइस पर एक जैसी रखें।</string>
     <string name="trakt_not_configured">इस बिल्ड में Trakt क्रेडेंशियल संकलित नहीं हैं।</string>

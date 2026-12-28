@@ -143,6 +143,5 @@
     <string name="plug_force_update_message">Lumora v%1$s a %3$d versions de retard sur la dernière version (v%2$s). L\'application ne peut pas être utilisée tant qu\'elle n\'est pas mise à jour - appuyez sur Mettre à jour maintenant pour l\'installer.</string>
     <string name="plug_force_update_unrecognised_message">Cette version (v%1$s) n\'est pas une version publiée de Lumora. Installez la version officielle (v%2$s) pour continuer à utiliser l\'application.</string>
     <string name="plug_update_now">Mettre à jour maintenant</string>
-    <string name="plug_update_dismiss">Ignorer</string>
     <string name="plug_import_failed_reason">Échec de l\'importation : %1$s</string>
 </resources>

@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Η Lumora v%1$s είναι %3$d εκδόσεις πίσω από την πιο πρόσφατη έκδοση (v%2$s). Η εφαρμογή δεν μπορεί να χρησιμοποιηθεί μέχρι να ενημερωθεί - πατήστε Ενημέρωση τώρα για να την εγκαταστήσετε.</string>
     <string name="plug_force_update_unrecognised_message">Αυτή η έκδοση (v%1$s) δεν είναι δημοσιευμένη έκδοση της Lumora. Εγκαταστήστε την επίσημη έκδοση (v%2$s) για να συνεχίσετε να χρησιμοποιείτε την εφαρμογή.</string>
     <string name="plug_update_now">Ενημέρωση τώρα</string>
-    <string name="plug_update_dismiss">Παράβλεψη</string>
     <string name="plug_downloading_update">Λήψη ενημέρωσης…</string>
     <string name="plug_update_download_failed">Η λήψη της ενημέρωσης απέτυχε</string>
     <string name="plug_backup_exported">Το αντίγραφο ασφαλείας εξήχθη</string>

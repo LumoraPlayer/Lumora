@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s er %3$d versioner bagud i forhold til den nyeste udgivelse (v%2$s). Appen kan ikke bruges, før den er opdateret - tryk på Opdater nu for at installere den.</string>
     <string name="plug_force_update_unrecognised_message">Dette build (v%1$s) er ikke en udgivet Lumora-version. Installér den officielle udgivelse (v%2$s) for at fortsætte med at bruge appen.</string>
     <string name="plug_update_now">Opdater nu</string>
-    <string name="plug_update_dismiss">Afvis</string>
     <string name="plug_downloading_update">Downloader opdatering…</string>
     <string name="plug_update_download_failed">Download af opdatering mislykkedes</string>
     <string name="plug_backup_exported">Sikkerhedskopi eksporteret</string>

@@ -415,7 +415,7 @@ internal fun MainActivity.refreshSeriesShelvesIfShowing() {
         shelvesFromCategoryRows(cachedSeriesCategoryRows, seriesList)
             .let { s -> (if (newestShelf == null) s else listOf(newestShelf) + s) }
     seriesShelves = shelves
-    seriesShelfAdapter.submitList(shelves) {
+    updateVodPersonalHeader(1, shelves, show = isVodAllGridSelected()) {
         // Watched ticks and resume bars are drawn from store state at bind time; without
         // this a content-equal diff leaves them stale after a watched toggle.
         seriesShelfAdapter.notifyItemRangeChanged(0, seriesShelfAdapter.itemCount)
@@ -458,7 +458,7 @@ internal fun MainActivity.refreshFilmShelvesIfShowing() {
         shelvesFromCategoryRows(cachedFilmCategoryRows, filmList)
             .let { s -> if (newestShelf == null) s else listOf(newestShelf) + s }
     filmShelves = shelves
-    filmsShelfAdapter.submitList(shelves) {
+    updateVodPersonalHeader(2, shelves, show = isVodAllGridSelected()) {
         filmsShelfAdapter.notifyItemRangeChanged(0, filmsShelfAdapter.itemCount)
     }
 }
@@ -2028,7 +2028,6 @@ internal fun MainActivity.showAllVodContent() {
     selectedBrandChannelIds = null
     selectedShelfItems = null
     categoryAdapter.setSelected(null)
-    persistVodSelectionPref()
     scope.launch { applyCategoryFilter(wholesale = true) }
 }
 
@@ -2065,18 +2064,68 @@ internal fun MainActivity.gridSpanCount(recyclerView: RecyclerView): Int {
  *  where D-pad UP from the top row should land ([topRowFocusUpTargetId], e.g. the active
  *  tab button) - see PosterGridAdapter.topRowFocusUpTargetId for why that can't just be
  *  left to automatic focus search. */
+/** The personal-lead shelf adapter that sits above a Films/Series grid, if this
+ *  RecyclerView is one of those VOD panes (null for Discover's grid and others). */
+internal fun MainActivity.vodHeaderAdapterFor(recyclerView: RecyclerView): com.lumora.adapter.ShelfAdapter? =
+    when (recyclerView.id) {
+        R.id.seriesContent -> seriesShelfAdapter
+        R.id.filmsContent -> filmsShelfAdapter
+        else -> null
+    }
+
+/** Binds a Films/Series grid through its ConcatAdapter so the personal shelf (when
+ *  present) and the paged poster grid live in one scrolling RecyclerView. Non-VOD grids
+ *  bind the plain grid adapter as before. */
+internal fun MainActivity.bindVodGridAdapter(recyclerView: RecyclerView, adapter: PosterGridAdapter) {
+    val target = when (recyclerView.id) {
+        R.id.seriesContent -> seriesGridRecyclerAdapter
+        R.id.filmsContent -> filmsGridRecyclerAdapter
+        else -> adapter
+    }
+    recyclerView.bindAdapterIfChanged(target)
+}
+
 internal fun MainActivity.setGridSpan(recyclerView: RecyclerView, adapter: PosterGridAdapter, topRowFocusUpTargetId: Int) {
     val span = gridSpanCount(recyclerView)
+    val header = vodHeaderAdapterFor(recyclerView)
     // Replacing a working layout manager with an identical one tears down and recycles every
     // child on a list that is already showing content - the same class of churn that made a
     // catalogue refresh crash the sidebar ("Called attach on a child which is not detached").
     // Only build a new manager when the list is not on a grid yet or the span actually changed.
     val current = recyclerView.layoutManager
     if (current !is GridLayoutManager || current.spanCount != span) {
-        recyclerView.layoutManager = GridLayoutManager(this, span)
+        val grid = GridLayoutManager(this, span)
+        if (header != null) {
+            grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int =
+                    if (position < header.itemCount) span else 1
+
+                override fun getSpanIndex(position: Int, spanCount: Int): Int {
+                    val headerCount = header.itemCount
+                    return if (position < headerCount) 0 else (position - headerCount) % spanCount
+                }
+
+                override fun getSpanGroupIndex(adapterPosition: Int, spanCount: Int): Int {
+                    val headerCount = header.itemCount
+                    // Every header row spans the full width so it is its own group; grid
+                    // rows start after them.
+                    return if (adapterPosition < headerCount) {
+                        adapterPosition
+                    } else {
+                        headerCount + (adapterPosition - headerCount) / spanCount
+                    }
+                }
+            }
+        }
+        recyclerView.layoutManager = grid
     }
     adapter.spanCount = span
     adapter.topRowFocusUpTargetId = topRowFocusUpTargetId
+    adapter.headerItemCountProvider = if (header != null) {
+        { header.itemCount }
+    } else {
+        null
+    }
 }
 
 /** "See All" on a shelf header - same vertical grid a sidebar category pick opens,
@@ -2089,7 +2138,6 @@ internal fun MainActivity.showSeeAll(shelf: ContentShelf) {
     // out of the catalogue database. Newest has no keys - it is the "all, by date" query.
     selectedCategoryIds = shelf.safeMatchIds.takeIf { it.isNotEmpty() }
     selectedBrandChannelIds = shelf.safeChannelIds.takeIf { it.isNotEmpty() }
-    persistVodSelectionPref()
     scope.launch { applyCategoryFilter(wholesale = true) }
 }
 
@@ -2370,7 +2418,6 @@ internal fun MainActivity.onCategorySelected(category: CategoryFilter) {
     selectedCategoryLabel = category.name
     selectedBrandChannelIds = category.channelIds.ifEmpty { null }
     selectedCategoryIds = if (category.id == null) null else category.matchIds
-    persistVodSelectionPref()
     persistLiveSelectionPref()
     if (expandChanged) {
         if (category.expanded) {
@@ -2950,7 +2997,6 @@ internal fun MainActivity.onSideMenuCategoryClicked(category: CategoryFilter) {
         selectedCategoryLabel = category.name
         selectedBrandChannelIds = category.channelIds.ifEmpty { null }
         selectedCategoryIds = if (category.id == null) null else category.matchIds
-        persistVodSelectionPref()
         categoryAdapter.setSelected(selectedRowId)
         applyCategoryFilter(wholesale = true)
     }

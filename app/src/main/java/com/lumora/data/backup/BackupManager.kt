@@ -34,7 +34,6 @@ import com.lumora.PREF_SUBTITLE_LANGUAGE
 import com.lumora.PREF_SUBTITLE_SIZE
 import com.lumora.PREF_SUGGEST_EXTERNAL_PLAYER
 import com.lumora.PREF_UI_LANGUAGE
-import com.lumora.PREF_UPDATE_CHECKS
 import com.lumora.cache.FavoritesStore
 import com.lumora.cache.WatchlistStore
 import com.lumora.data.IptvProviderStore
@@ -252,9 +251,7 @@ internal val BACKED_UP_SETTINGS: Map<String, SettingType> = mapOf(
     PlayerManager.PREF_EXTRA_BUFFERING to SettingType.BOOLEAN,
     PlayerManager.PREF_FAST_ZAP to SettingType.BOOLEAN,
     // Playback
-    com.lumora.player.DisplayFrameRateController.PREF_MATCH_FRAME_RATE to SettingType.BOOLEAN,
-    // Updates
-    PREF_UPDATE_CHECKS to SettingType.BOOLEAN
+    com.lumora.player.DisplayFrameRateController.PREF_MATCH_FRAME_RATE to SettingType.BOOLEAN
 )
 
 /**

@@ -162,8 +162,6 @@
     <string name="sett_update_available_message">Lumora v%1$s が利用可能です。\n現在: v%2$s\n\n%3$s</string>
     <string name="sett_later">後で</string>
     <string name="sett_latest_version">最新バージョンを使用しています</string>
-    <string name="sett_update_checks">自動的に更新を確認</string>
-    <string name="sett_update_checks_caption">新しいリリースが利用可能なときに通知を表示します - 強制更新が必要なビルドや 10 リリース以上遅れているビルドでも通知されます</string>
     <string name="trakt" translatable="false">Trakt</string>
     <string name="trakt_pane_caption">視聴したものを trakt.tv にスクロブルし、視聴済み状態をお使いのデバイス間で同期します。</string>
     <string name="trakt_not_configured">このビルドには Trakt の認証情報が組み込まれていません。</string>

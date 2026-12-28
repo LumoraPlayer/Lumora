@@ -120,7 +120,6 @@
     <string name="plug_force_update_message">Lumora v%1$s está %3$d versiones por detrás de la última versión publicada (v%2$s). La aplicación no se puede usar hasta que se actualice: pulse Actualizar ahora para instalarla.</string>
     <string name="plug_force_update_unrecognised_message">Esta compilación (v%1$s) no es una versión publicada de Lumora. Instale la versión oficial (v%2$s) para seguir usando la aplicación.</string>
     <string name="plug_update_now">Actualizar ahora</string>
-    <string name="plug_update_dismiss">Descartar</string>
     <string name="plug_downloading_update">Descargando actualización…</string>
     <string name="plug_update_download_failed">Error al descargar la actualización</string>
     <string name="plug_backup_exported">Copia de seguridad exportada</string>

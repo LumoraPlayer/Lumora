@@ -3782,18 +3782,6 @@ internal fun MainActivity.showProviderSettings() {
         }
     }
 
-    // The optional half of update prompts: the banner's own Dismiss silences one version,
-    // this silences the automatic check entirely. Default on; neither touches the
-    // mandatory-update block, which checkAndPromptUpdate() decides before reading this pref.
-    dialogView.findViewById<LinearLayout>(R.id.paneAbout).addView(
-        dubCheckBoxRow(
-            getString(R.string.sett_update_checks),
-            getString(R.string.sett_update_checks_caption),
-            PREF_UPDATE_CHECKS,
-            default = true
-        )
-    )
-
     // Init UI
     // No selectType() call here - the form starts closed with no type chosen; see
     // openIptvForm()/closeIptvForm() above for how that gets set per add/edit.

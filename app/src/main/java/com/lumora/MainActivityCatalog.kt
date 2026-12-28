@@ -101,9 +101,8 @@ internal suspend fun MainActivity.classifyAndShow(preserveUi: Boolean = false) {
         binding.liveContent.bindAdapterIfChanged(liveAdapter)
         binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
         binding.homeContent.bindAdapterIfChanged(homeShelfAdapter)
-        seriesShelfAdapter.submitList(seriesShelves)
-        filmsShelfAdapter.submitList(filmShelves)
-        // The browsing tabs now open on a single poster grid, not horizontal shelves.
+        // The browsing tabs open on the poster grid; its personal lead shelf is kept in
+        // step by applyVodContent()/refresh*ShelvesIfShowing().
         bindVodGridPreview(1)
         bindVodGridPreview(2)
     }
@@ -326,8 +325,16 @@ internal suspend fun MainActivity.applyVodContent(content: MainActivity.FilmsSer
         cachedFilmCategoryRows = content.filmCategoryRows
         cachedSeriesCategoryChildren = content.seriesCategoryChildren
         cachedFilmCategoryChildren = content.filmCategoryChildren
-        seriesShelfAdapter.submitList(seriesShelves)
-        filmsShelfAdapter.submitList(filmShelves)
+        val vodTabVisible = !showingHome && !showingDiscover && !showingDownloads &&
+            !showingSports && !showingCatchup
+        updateVodPersonalHeader(
+            1, seriesShelves,
+            show = vodTabVisible && activeTab == 1 && isVodAllGridSelected()
+        )
+        updateVodPersonalHeader(
+            2, filmShelves,
+            show = vodTabVisible && activeTab == 2 && isVodAllGridSelected()
+        )
         if (showingHome) homeShelfAdapter.submitList(buildHomeShelves())
         // First-paint sidebar: the shelves above land in this same frame, but the rail
         // stayed an empty (visible) shell until selectTab's category build submitted -
