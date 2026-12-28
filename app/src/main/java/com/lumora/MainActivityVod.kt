@@ -18,9 +18,6 @@ import com.lumora.model.MediaType
 import com.lumora.util.cleanVodTitle
 import com.lumora.util.normalizeTitleForGrouping
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -295,24 +292,6 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
 
             vodContentCache = VodContentCache(key, content)
             applyVodContent(content)
-            val startRecycler = if (tab == 1) binding.seriesContent else binding.filmsContent
-            val startAdapter = if (tab == 1) seriesShelfAdapter else filmsShelfAdapter
-            // Bind the cached shelves before selectTab swaps the pane in. applyVodContent
-            // submitted them to the shelf adapter, but the adapter (and its linear layout
-            // manager) was only bound later by applyCategoryFilter - which waits on
-            // buildCategoriesForActiveTab's database count, i.e. on the whole provider
-            // preload. On a Fire TV that left the Movies/Series tab showing the category
-            // rail over a completely blank content pane for ~20s until the catalogue
-            // load finished. Showing the cached shelves now paints the full screen with
-            // the rail's first rows on the same frame.
-            if (
-                startRecycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager ||
-                startRecycler.layoutManager is androidx.recyclerview.widget.GridLayoutManager
-            ) {
-                startRecycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this@restoreCachedVodStartScreen)
-            }
-            startRecycler.bindAdapterIfChanged(startAdapter)
-
             val hasStartContent = if (tab == 1) {
                 content.seriesList.isNotEmpty()
             } else {
@@ -339,6 +318,10 @@ internal fun MainActivity.restoreCachedVodStartScreen() {
                     binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
                     submitCategories(startRows)
                 }
+                // Paint the cached Newest preview straight into the poster grid so the
+                // screen is populated on the same frame instead of waiting blank for the
+                // category build and paged query.
+                bindVodGridPreview(tab, replacePreview = true)
                 selectTab(tab)
             }
         }
@@ -563,7 +546,6 @@ private suspend fun MainActivity.buildVodTab(tab: Int, type: MediaType, rowsOnly
     // First pass: the category rows are what the sidebar and the tab's filter need, and
     // they land before the per-category shelf queries that follow (see buildVodContent).
     if (rowsOnly) return VodTab(emptyList(), emptyMap(), emptyList(), rows.rows, rows.children)
-    val catalogShelves = buildVodShelves(rows.rows, type, englishOnly, hideAdult, anime)
 
     val newest = repo.vodPage(type, null, englishOnly, hideAdult, 0, VOD_SHELF_PREVIEW)
         .filter { com.lumora.data.ProfileStore.allowsChannel(profile, it) }
@@ -614,7 +596,6 @@ private suspend fun MainActivity.buildVodTab(tab: Int, type: MediaType, rowsOnly
             addAll(filmPersonalShelves(favoriteFilms, watchlistFilms))
         }
         if (newest.isNotEmpty()) add(ContentShelf(getString(R.string.category_newest), newest, categoryId = NEWEST_CATEGORY_ID))
-        addAll(catalogShelves)
     }
 
     // The bounded in-memory set: shelf previews + anime. Detail navigation, version chips
@@ -725,56 +706,6 @@ internal suspend fun MainActivity.buildVodRows(
     )
 }
 
-private suspend fun MainActivity.buildVodShelves(
-    rows: List<CategoryFilter>,
-    type: MediaType,
-    englishOnly: Boolean,
-    hideAdult: Boolean,
-    anime: List<Channel>
-): List<ContentShelf> = coroutineScope {
-    val repo = CatalogRepository.get(this@buildVodShelves)
-    val profile = com.lumora.data.ProfileStore.activeProfileIfEnabled(prefs)
-    rows.mapNotNull { row ->
-        if (row.isChild) return@mapNotNull null
-        val id = row.id ?: return@mapNotNull null
-        if (row.count <= 0) return@mapNotNull null
-        if (id in UTILITY_ROW_IDS) return@mapNotNull null
-        // Own-library rows stay in the sidebar but never get a poster shelf - their titles
-        // already appear in Newest and the genre shelves, and a whole shelf of one provider
-        // read as clutter. `refresh*ShelvesIfShowing` (shelvesFromCategoryRows) has always
-        // skipped them; this pass has to agree, or the shelf appears and disappears depending
-        // on whether a playback refreshed the poster last.
-        if (id == JELLYFIN_CATEGORY_ID || id == EMBY_CATEGORY_ID || id == SILO_CATEGORY_ID || id == PLEX_CATEGORY_ID) {
-            return@mapNotNull null
-        }
-        async(Dispatchers.IO) {
-            val items: List<Channel> = when {
-                id == NEWEST_CATEGORY_ID ->
-                    repo.vodPage(type, null, englishOnly, hideAdult, 0, VOD_SHELF_PREVIEW)
-                row.channelIds.any { it.startsWith(AnimeCatalogClient.ID_PREFIX) } ->
-                    anime.filter { it.id in row.channelIds }.take(VOD_SHELF_PREVIEW)
-                row.matchIds.isNotEmpty() ->
-                    repo.vodPage(type, row.matchIds, englishOnly, hideAdult, 0, VOD_SHELF_PREVIEW)
-                row.channelIds.isNotEmpty() ->
-                    repo.vodPageBySourceIds(type, row.channelIds, englishOnly, hideAdult, 0, VOD_SHELF_PREVIEW)
-                else -> emptyList()
-            }.filter { com.lumora.data.ProfileStore.allowsChannel(profile, it) }
-            if (items.isEmpty()) {
-                null
-            } else {
-                ContentShelf(
-                    title = row.name,
-                    items = items,
-                    pinned = row.pinned,
-                    categoryId = id,
-                    matchIds = row.matchIds,
-                    channelIds = row.channelIds
-                )
-            }
-        }
-    }.awaitAll().filterNotNull()
-}
-
 /**
  * One page of the VOD grid for a category selection.
  *
@@ -863,18 +794,17 @@ private suspend fun MainActivity.rememberVodVersions(type: MediaType, channels: 
 }
 
 /**
- * The Films/Series half of `applyCategoryFilter`: shelves, the special rows (Continue
- * Watching / Up Next / Favourites), and a category grid paged out of the database.
+ * The Films/Series half of `applyCategoryFilter`: the single paged poster grid (all
+ * titles by default, or one sidebar category), plus the special synthetic rows
+ * (Continue Watching / Up Next / Favourites).
  */
 internal suspend fun MainActivity.applyVodTabFilter(
     tab: Int,
     type: MediaType,
     recycler: androidx.recyclerview.widget.RecyclerView,
     adapter: com.lumora.adapter.PosterGridAdapter,
-    shelfAdapter: com.lumora.adapter.ShelfAdapter,
     shelves: List<ContentShelf>,
     topTarget: Int,
-    wholesale: Boolean,
     generation: Int
 ) {
     // The cards about to be bound read the progress map; refresh it before the list is
@@ -969,38 +899,31 @@ internal suspend fun MainActivity.applyVodTabFilter(
     val hasMatchIds = matchIds != null && matchIds.isNotEmpty()
     val hasSourceIds = sourceIds != null && sourceIds.isNotEmpty()
     val newestAll = rowId == NEWEST_CATEGORY_ID && !hasMatchIds && !hasSourceIds
+    // Films/Series opens on one big poster grid of the whole catalogue (newest first)
+    // rather than a stack of per-category shelves. The sidebar narrows that grid to a
+    // category; the default stays simple, readable and full-width.
+    val allGrid = rowId == null && !hasMatchIds && !hasSourceIds && shelfItems == null
 
     when {
-        // No category picked: the tab's shelves.
-        !hasMatchIds && !hasSourceIds && !newestAll && rowId == null && shelfItems == null -> {
-            if (generation != categoryFilterGeneration) return
-            if (shelves.isEmpty()) {
-                showTabEmpty()
-                return
-            }
-            hideContentEmptyState(restoreFocusTo = recycler)
-            vodGridType = null
-            // A fresh LayoutManager forfeits scroll/focus state on every re-apply - a
-            // catalogue build landing under the open tab then read as a full reload of
-            // the screen. Keep the existing one while shelves are already showing.
-            // GridLayoutManager IS a LinearLayoutManager, so exclude it explicitly:
-            // keeping it laid the shelves out one grid column wide, and their
-            // horizontal poster rows overlapped into the neighbouring cells.
-            if (recycler.layoutManager !is androidx.recyclerview.widget.LinearLayoutManager ||
-                recycler.layoutManager is androidx.recyclerview.widget.GridLayoutManager
-            ) {
-                recycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
-            }
-            recycler.bindAdapterIfChanged(shelfAdapter)
-            shelfAdapter.submitList(shelves)
+        allGrid || newestAll -> {
+            openVodGrid(
+                tab, type,
+                matchIds = null,
+                sourceIds = null,
+                all = true,
+                recycler = recycler, adapter = adapter, topTarget = topTarget,
+                hasShelves = false,
+                focusEmptyAction = focusWasInContent,
+                generation = generation
+            )
         }
         // A category/bucket/own-library row: page it from the database.
-        hasMatchIds || hasSourceIds || newestAll -> {
+        hasMatchIds || hasSourceIds -> {
             openVodGrid(
                 tab, type,
                 matchIds = if (hasMatchIds) matchIds else null,
                 sourceIds = if (hasSourceIds) sourceIds else null,
-                all = newestAll,
+                all = false,
                 recycler = recycler, adapter = adapter, topTarget = topTarget,
                 hasShelves = shelves.isNotEmpty(),
                 focusEmptyAction = focusWasInContent,
@@ -1011,6 +934,26 @@ internal suspend fun MainActivity.applyVodTabFilter(
         // shelf's own items are the whole answer.
         else -> commitInMemory(shelfItems ?: emptyList())
     }
+}
+
+/**
+ * Binds a Films/Series pane to its poster grid immediately and, when the grid is still
+ * empty, fills it with the cached Newest preview. Used on first paint so the tab opens as
+ * a full poster page instead of a blank pane or the old horizontal shelves; the paged
+ * category filter replaces the preview with the real "all" page moments later.
+ */
+internal fun MainActivity.bindVodGridPreview(tab: Int, replacePreview: Boolean = false) {
+    val recycler = if (tab == 1) binding.seriesContent else binding.filmsContent
+    val adapter = if (tab == 1) seriesGridAdapter else filmsGridAdapter
+    val topTarget = if (tab == 1) R.id.tabSeries else R.id.tabFilms
+    setGridSpan(recycler, adapter, topTarget)
+    recycler.bindAdapterIfChanged(adapter)
+    if (!replacePreview && adapter.currentList.isNotEmpty()) return
+    val shelves = if (tab == 1) seriesShelves else filmShelves
+    val preview = shelves.firstOrNull { it.categoryId == NEWEST_CATEGORY_ID }?.safeItems
+        ?: shelves.firstOrNull()?.safeItems
+        ?: return
+    if (preview.isNotEmpty()) adapter.replaceAll(preview)
 }
 
 private suspend fun MainActivity.openVodGrid(

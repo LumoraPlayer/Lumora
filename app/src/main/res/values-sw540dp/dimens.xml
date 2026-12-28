@@ -117,11 +117,15 @@
 
     <!-- Live TV. Channel names and numbers stay legible at couch distance while the channel
          column grows only enough to keep a common long label readable. -->
-    <dimen name="category_row_text">14sp</dimen>
+    <dimen name="category_row_text">13sp</dimen>
+    <dimen name="category_row_text_compact">9sp</dimen>
     <!-- Tighter than the phone's 12dp/14dp: the category pill should hug its (now bold,
          larger) label rather than sit in a box sized for 10sp text. -->
     <dimen name="category_row_padding_vertical">3dp</dimen>
     <dimen name="category_row_padding_horizontal">4.25dp</dimen>
+    <dimen name="category_icon_size">22dp</dimen>
+    <dimen name="category_service_icon_size">32dp</dimen>
+    <dimen name="category_icon_gap">6dp</dimen>
     <dimen name="category_star_size">26dp</dimen>
     <dimen name="guide_star_size">26dp</dimen>
     <dimen name="guide_channel_name_text">13sp</dimen>
@@ -162,16 +166,14 @@
          without spending more of the timeline than necessary. The guide header's spacer in
          activity_main.xml uses this same dimen, keeping the ruler aligned with the blocks. -->
     <dimen name="guide_channel_column_width">240dp</dimen>
-    <!-- Long provider category names (and the "Show all categories" helper row) get a third
-         line on TV; two was truncating them mid-word in the taller 14sp tier. -->
-    <integer name="category_row_max_lines">3</integer>
-    <!-- Narrower than the old 240dp: the rows are short labels with a count, and the width
-         they were given came straight off the guide grid and the poster columns next to
-         them. Long names wrap to a second line rather than taking more width - see
-         item_category.xml. -->
-    <!-- 180dp + the star slot (26dp) every row now reserves, so labels keep the text
-         width they had when the star/chevron collapsed away on unfocused rows. -->
-    <dimen name="category_sidebar_width">206dp</dimen>
+    <!-- Long provider category names get two lines on TV; keeping the rail compact matters
+         more than showing three wrapped lines of a single category name. -->
+    <integer name="category_row_max_lines">2</integer>
+    <!-- Narrow icon rail: about a third of the old 206dp width. Icons sit above short
+         two-line labels; counts are omitted in the rail. Long names wrap to a second line
+         rather than taking more width - see item_category.xml. The old reserved pin-star
+         column is gone (pin/hide stays on long-press). -->
+    <dimen name="category_sidebar_width">64dp</dimen>
 
     <!-- Toolbar / tab bar / poster grid, all +~30% over the phone scale. Tab padding drops
          from 36dp to 22dp to keep the five-tab row inside the panel at the larger type.
@@ -211,11 +213,14 @@
     <!-- Five columns instead of six makes each card wider, so the fixed-height poster has to
          grow with it or the artwork ends up letterboxed. -->
     <dimen name="poster_image_height">160dp</dimen>
-    <!-- Five per shelf row, not six. The artwork now fills the card rather than sitting in
-         an 8dp inset frame; the height is the old 137dp image plus that frame's 16dp, so
-         the row's outer size is unchanged. -->
-    <dimen name="shelf_poster_width">104dp</dimen>
-    <dimen name="shelf_poster_image_height">153dp</dimen>
+    <!-- Five bigger posters per shelf row on the 960dp/1080p tier - large enough to read the
+         artwork from the sofa. -->
+    <dimen name="shelf_poster_width">136dp</dimen>
+    <dimen name="shelf_poster_image_height">204dp</dimen>
+    <!-- Let six posters grow: tighter tile gap and grid inset recover width the old wide
+         rail used to consume, so six-across artwork is larger than the old five-across. -->
+    <dimen name="poster_grid_item_margin">5dp</dimen>
+    <dimen name="poster_grid_padding_horizontal">6dp</dimen>
     <!-- Cast row / person page at TV scale - see values/dimens.xml for the role of each.
          The face fills the cell; the name/role sit underneath. -->
     <dimen name="cast_photo_size">64dp</dimen>

@@ -1521,6 +1521,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile internal var ingestPriorityTab = -1
 
     companion object {
+        /** How long the optional update banner stays on screen without an Update press. */
+        internal const val UPDATE_BANNER_AUTO_HIDE_MS = 90_000L
         internal const val REQUEST_EXPORT_BACKUP = 2001
         internal const val REQUEST_IMPORT_BACKUP = 2002
         internal const val REQUEST_PICK_M3U = 2003
@@ -1648,13 +1650,14 @@ class MainActivity : AppCompatActivity() {
     internal var providerLoadJob: Job? = null
     internal val categoryAdapter = CategoryAdapter(
         onCategoryClick = { category -> onCategorySelected(category) },
-        onCategoryStarClick = { category -> togglePinCategory(category) },
         onCategoryLongClick = { category ->
             // Live TV's sidebar has other long-press-worthy stuff going on (brand/bucket
             // rows) - keep it a plain pin toggle there. Films/Series get a small menu so
             // hide is reachable too.
             if (activeTab == 0) togglePinCategory(category) else showCategoryContextMenu(category)
-        }
+        },
+        iconFor = { category -> categoryRailIcon(category) },
+        serviceIconFor = { category -> serviceIconForCategory(category) }
     ).apply { onContentFocusRequest = { source -> focusContentFromCategory(source) } }
     internal val downloadAdapter = DownloadAdapter(
         onClick = { record -> playDownload(record) },
@@ -2194,11 +2197,11 @@ class MainActivity : AppCompatActivity() {
      *
      *  Shown as the out-of-date line above the tab bar (see [showUpdateBanner]) rather than
      *  as a modal dialog: the notice only says "this build is out of date", and a line keeps
-     *  the app usable underneath instead of claiming the whole screen for it. The notice is
-     *  dismissable - Dismiss switches the automatic-checks setting off - and it can be
-     *  switched off in Settings directly; the mandatory-update cases are decided first and
-     *  are not affected by that, and a build more than [RE_ALERT_UPDATE_RELEASES_BEHIND]
-     *  releases behind re-arms the check anyway.
+     *  the app usable underneath instead of claiming the whole screen for it. The banner
+     *  auto-hides after [UPDATE_BANNER_AUTO_HIDE_MS] if Update is not pressed; automatic
+     *  checks can still be switched off in Settings. The mandatory-update cases are decided
+     *  first and are not affected by that, and a build more than
+     *  [RE_ALERT_UPDATE_RELEASES_BEHIND] releases behind re-arms the check anyway.
      *
      *  Never on the car screen: the banner would sit on top of the driving warning, where a
      *  rotary head unit has one focused button and it is "Update" - and that route ends in the
@@ -2234,10 +2237,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     showUpdateBanner(info)
                 }
-                // The optional notice only: switched off in Settings (the banner's Dismiss
-                // turns it off too). Deliberately after the blocks and the re-alert - those
-                // are what must not be silenceable, and the check keeps running for them
-                // either way.
+                // The optional notice: switched off in Settings. Deliberately after the
+                // blocks and the re-alert - those are what must not be silenceable, and the
+                // check keeps running for them either way.
                 !prefs.getBoolean(PREF_UPDATE_CHECKS, true) -> return@launch
                 else -> showUpdateBanner(info)
             }
@@ -2277,37 +2279,36 @@ class MainActivity : AppCompatActivity() {
         binding.updateBlockButton.requestFocus()
     }
 
+    /** Auto-hide timer for [showUpdateBanner]: the line disappears after 90 seconds if
+     *  Update has not been pressed, without changing the automatic-update preference. */
+    private val updateBannerAutoHideRunnable = Runnable { hideUpdateBanner() }
+
+    private fun hideUpdateBanner() {
+        mainHandler.removeCallbacks(updateBannerAutoHideRunnable)
+        if (binding.updateBanner.visibility != View.VISIBLE) return
+        val hadFocus = binding.updateBanner.hasFocus()
+        binding.updateBanner.visibility = View.GONE
+        if (hadFocus) restoreTabFocus()
+    }
+
     /** Fills in and reveals the chrome's out-of-date banner. Update hides the line and starts
-     *  the download/install right away; Dismiss hides it and switches the automatic-checks
-     *  setting off - the Settings box untick, so the notice doesn't return on later launches
-     *  unless the build falls more than [RE_ALERT_UPDATE_RELEASES_BEHIND] releases behind.
-     *  Neither button reaches the mandatory-update block (see [showForceUpdateBlock]), which
-     *  owns the screen when the build must update. */
+     *  the download/install right away; otherwise the banner auto-hides after
+     *  [UPDATE_BANNER_AUTO_HIDE_MS]. There is no manual dismiss control. Neither action
+     *  reaches the mandatory-update block (see [showForceUpdateBlock]), which owns the
+     *  screen when the build must update. */
     private fun showUpdateBanner(info: AppUpdateChecker.UpdateInfo) {
         binding.updateBannerText.text =
             getString(R.string.plug_update_required_message, info.latestVersion, info.currentVersion)
         binding.updateBannerButton.setOnClickListener {
-            binding.updateBanner.visibility = View.GONE
+            hideUpdateBanner()
             // The clicked button was the focused view; without this the D-pad is left on a
             // GONE view with nothing focused.
             restoreTabFocus()
             downloadAndInstallUpdate(info.downloadUrl, info.latestVersion)
         }
-        binding.updateBannerDismiss.setOnClickListener {
-            prefs.edit().putBoolean(PREF_UPDATE_CHECKS, false).apply()
-            binding.updateBanner.visibility = View.GONE
-            restoreTabFocus()
-        }
         binding.updateBanner.visibility = View.VISIBLE
-        // Land the ring on the safe choice: Update starts a 30+ MB download and the installer,
-        // so it must not be what a stray OK hits. Skip the steal when something modal is
-        // already on screen by the time the check returns - the notice can wait underneath.
-        binding.updateBannerDismiss.post {
-            val modalUp = activeSettingsOverlay != null || activeSearchOverlay != null ||
-                activeFileBrowser != null || isPlayerVisible || isContentDetailVisible ||
-                isPersonDetailVisible
-            if (binding.updateBanner.isShown && !modalUp) binding.updateBannerDismiss.requestFocus()
-        }
+        mainHandler.removeCallbacks(updateBannerAutoHideRunnable)
+        mainHandler.postDelayed(updateBannerAutoHideRunnable, UPDATE_BANNER_AUTO_HIDE_MS)
     }
 
     /** Downloads the release APK via DownloadManager, then hands it to the system package
@@ -3540,7 +3541,6 @@ class MainActivity : AppCompatActivity() {
      *  destructuring of same-typed lists is exactly how they get swapped by accident. */
     internal data class SyntheticCategoryRows(
         val result: CategoryBuildResult,
-        val newestCount: Int,
         val continueWatching: List<Channel>,
         val upNext: List<Channel>,
         val favouriteVod: List<Channel>

@@ -767,6 +767,9 @@ internal fun MainActivity.applyChromeWrap() {
     // One line only: the enclosing HorizontalScrollView scrolls the strip sideways.
     binding.tabBarRow.lineSpacing = 0
     binding.tabBarRow.wrap = false
+    // TV/landscape gets the narrow icon-stacked rail; portrait phones open their
+    // full-width category menu with the horizontal icon+label rows.
+    categoryAdapter.compactRail = !portrait
     revealSelectedChromeTab()
 }
 
@@ -791,6 +794,64 @@ internal fun MainActivity.revealSelectedChromeTab() {
             else -> return@post
         }.coerceIn(0, maxOf(0, row.width - viewport))
         if (target != current) scroller.smoothScrollTo(target, 0)
+    }
+}
+
+/** Actual service mark for a category named after a streaming service / provider brand
+ *  (for example "NETFLIX MOVIES 4K", "AMAZON MOVIES", "DISNEY+ SERIES"). Returns null for
+ *  synthetic rows and unknown provider categories, which keep their generic icon/label. */
+internal fun serviceIconForCategory(category: CategoryFilter): Int? {
+    val normalized = " " + category.name.lowercase()
+        .replace(Regex("[^a-z0-9+]+"), " ")
+        .trim() + " "
+    fun has(token: String): Boolean = " $token " in normalized
+    return when {
+        has("netflix") -> R.drawable.ic_service_netflix
+        has("disney+") || has("disney") -> R.drawable.ic_service_disneyplus
+        has("apple+") || has("apple tv") || has("apple") -> R.drawable.ic_service_appletv
+        has("prime video") || has("primevideo") || has("prime") -> R.drawable.ic_service_primevideo
+        has("amazon") -> R.drawable.ic_service_amazon
+        has("hbo max") || has("hbomax") || has("hbo") -> R.drawable.ic_service_hbomax
+        has("max") -> R.drawable.ic_service_max
+        has("hulu") -> R.drawable.ic_service_hulu
+        has("paramount+") || has("paramount") -> R.drawable.ic_service_paramountplus
+        has("peacock") -> R.drawable.ic_service_peacock
+        has("crunchyroll") -> R.drawable.ic_service_crunchyroll
+        has("sky") -> R.drawable.ic_service_sky
+        has("itvx") || has("itv") -> R.drawable.ic_service_itvx
+        has("channel 4") || has("channel4") || has("all 4") || has("4od") -> R.drawable.ic_service_channel4
+        has("youtube") -> R.drawable.ic_service_youtube
+        has("mubi") -> R.drawable.ic_service_mubi
+        has("rakuten") -> R.drawable.ic_service_rakuten
+        has("starz") -> R.drawable.ic_service_starz
+        has("showtime") -> R.drawable.ic_service_showtime
+        has("jellyfin") -> R.drawable.ic_service_jellyfin
+        has("emby") -> R.drawable.ic_service_emby
+        has("plex") -> R.drawable.ic_service_plex
+        else -> null
+    }
+}
+
+/** Leading glyph for a category rail row. Synthetic destinations get a meaningful icon;
+ *  provider categories use the tab's film/series/live glyph so the rail stays compact and
+ *  scannable without depending on the playlist's arbitrary category names. */
+internal fun MainActivity.categoryRailIcon(category: CategoryFilter): Int {
+    val id = category.id
+    return when {
+        id == FAVOURITES_CATEGORY_ID -> R.drawable.ic_star_filled
+        id == CONTINUE_WATCHING_CATEGORY_ID -> R.drawable.ic_play
+        id == UP_NEXT_CATEGORY_ID -> R.drawable.ic_skip_next
+        id == NEWEST_CATEGORY_ID || id == RECENT_CATEGORY_ID -> R.drawable.ic_history
+        id == null -> R.drawable.ic_menu
+        id == JELLYFIN_CATEGORY_ID || id == EMBY_CATEGORY_ID ||
+            id == SILO_CATEGORY_ID || id == PLEX_CATEGORY_ID -> R.drawable.ic_providers
+        id == COLLAPSE_CATEGORIES_TOGGLE_ID -> R.drawable.ic_arrow_left
+        id == CLASSIC_LAYOUT_TOGGLE_ID -> R.drawable.ic_filters
+        id == ANIME_CATEGORY_ID || id.startsWith("$ANIME_CATEGORY_ID:") -> R.drawable.ic_series
+        id == OTHER_CATEGORY_ID -> R.drawable.ic_more
+        activeTab == 0 -> R.drawable.ic_live_tv
+        activeTab == 1 -> R.drawable.ic_series
+        else -> R.drawable.ic_films
     }
 }
 
@@ -845,6 +906,10 @@ internal fun MainActivity.applySidebarVisibility(tabWantsSidebar: Boolean) {
     }
     sidebar.visibility = if (tabWantsSidebar && !collapsed) View.VISIBLE else View.GONE
     binding.sidebarExpandButton.visibility = if (tabWantsSidebar && collapsed) View.VISIBLE else View.GONE
+    // The compact icon rail trims its own edge padding so short two-line labels keep enough
+    // width to fit whole words; the full-width portrait menu keeps the roomier 8dp inset.
+    val sidebarPad = ((if (isPortraitPhone()) 8 else 2) * resources.displayMetrics.density).toInt()
+    if (sidebar.paddingLeft != sidebarPad) sidebar.setPadding(sidebarPad, sidebarPad, sidebarPad, sidebarPad)
     // On a portrait phone the expanded category rail is a full-width menu that replaces
     // the content pane, instead of a 176dp column squeezing the posters into the remainder.
     // The pane is found by tag because adding one more named view to activity_main.xml
@@ -979,19 +1044,8 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
                 }
             )
         }
-        // Real card total for the row label. The row carries no channelIds (see below), so
-        // selecting it pages the whole catalogue by date instead of trapping the grid on
-        // a 30-item preview id set.
-        val newestCount = if (tab != 0) {
-            val type = if (tab == 1) com.lumora.model.MediaType.SERIES else com.lumora.model.MediaType.MOVIE
-            com.lumora.data.catalog.CatalogRepository.get(this@buildCategoriesForActiveTab)
-                .vodCardCount(type, null, vodEnglishOnly(), vodHideAdult())
-        } else {
-            0
-        }
         MainActivity.SyntheticCategoryRows(
             result = visibleRows,
-            newestCount = newestCount,
             continueWatching = when (tab) {
                 1 -> seriesContinueItems()
                 2 -> movieContinueItems()
@@ -1006,7 +1060,6 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
         )
     }
     val result = synthetic.result
-    val newestCount = synthetic.newestCount
     val continueWatching = synthetic.continueWatching
     // The children cache backs the on-screen sidebar's expand/collapse - only the tab
     // that owns the sidebar may write it (the side menu builds other tabs too).
@@ -1036,17 +1089,9 @@ internal suspend fun MainActivity.buildCategoriesForActiveTab(tab: Int = activeT
             )
         }
     }
-    if (tab != 0 && NEWEST_CATEGORY_ID !in hiddenIds && NEWEST_CATEGORY_ID !in pinned) {
-        rows.add(
-            0,
-            CategoryFilter(
-                id = NEWEST_CATEGORY_ID,
-                name = getString(R.string.category_newest),
-                count = newestCount,
-                isDynamic = true
-            )
-        )
-    }
+    // (No separate "Newest" row on Films/Series: the default All grid is already ordered
+    // newest-first, so a second row with the same count and destination only added clutter
+    // to the rail. NEWEST_CATEGORY_ID handling stays for saved selections and shelf logic.)
     // Continue Watching holds in-progress items, not catalogue members - selecting it
     // is a special case in applyCategoryFilter (episodes are not seriesList members,
     // films are). Only added while it has items, like the Jellyfin row is only added
@@ -2271,10 +2316,8 @@ internal suspend fun MainActivity.applyCategoryFilter(
             type = MediaType.SERIES,
             recycler = binding.seriesContent,
             adapter = seriesGridAdapter,
-            shelfAdapter = seriesShelfAdapter,
             shelves = seriesShelves,
             topTarget = R.id.tabSeries,
-            wholesale = wholesale,
             generation = generation
         )
         2 -> applyVodTabFilter(
@@ -2282,10 +2325,8 @@ internal suspend fun MainActivity.applyCategoryFilter(
             type = MediaType.MOVIE,
             recycler = binding.filmsContent,
             adapter = filmsGridAdapter,
-            shelfAdapter = filmsShelfAdapter,
             shelves = filmShelves,
             topTarget = R.id.tabFilms,
-            wholesale = wholesale,
             generation = generation
         )
     }

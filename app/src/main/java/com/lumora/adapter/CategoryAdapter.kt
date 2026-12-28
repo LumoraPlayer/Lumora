@@ -4,11 +4,14 @@ package com.lumora.adapter
 import android.content.res.ColorStateList
 import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -21,21 +24,22 @@ import com.lumora.util.resetFocusTransform
 /** Id prefix MainActivity gives the Live TV dynamic buckets (Sports/News/Music/Cinema). */
 const val DYNAMIC_BUCKET_ID_PREFIX = "dynbucket:"
 
-/** Sidebar/shelf rows whose pin star is hidden because pinning them is inert:
- *  Newest, Continue Watching and Up Next (all prepended above the pinned block, and the
- *  build skips them outright once their id is pinned), the Jellyfin, Emby, Silo and Plex
- *  library rows (always first by construction), the classic-layout toggle, and Favourites
- *  (prepended above the pinned block on every tab, so its star only ever wrote an id nothing
- *  in the row pipeline matches). Mirrors MainActivity's FAVOURITES_CATEGORY_ID /
- *  NEWEST_CATEGORY_ID / CONTINUE_WATCHING_CATEGORY_ID / UP_NEXT_CATEGORY_ID /
- *  JELLYFIN_CATEGORY_ID / EMBY_CATEGORY_ID / SILO_CATEGORY_ID / PLEX_CATEGORY_ID /
+/** Category ids whose pin controls are hidden/omitted because pinning them is inert:
+ *  Newest, Continue Watching and Up Next (prepended synthetic rows), the Jellyfin, Emby,
+ *  Silo and Plex library rows, the classic-layout/collapse toggles, Favourites and Recent.
+ *  Mirrors MainActivity's FAVOURITES_CATEGORY_ID / NEWEST_CATEGORY_ID /
+ *  CONTINUE_WATCHING_CATEGORY_ID / UP_NEXT_CATEGORY_ID / JELLYFIN_CATEGORY_ID /
+ *  EMBY_CATEGORY_ID / SILO_CATEGORY_ID / PLEX_CATEGORY_ID /
  *  CLASSIC_LAYOUT_TOGGLE_ID / COLLAPSE_CATEGORIES_TOGGLE_ID - keep in sync if those change. */
 val NON_PINNABLE_CATEGORY_IDS = setOf("__newest__", "__jellyfin__", "__emby__", "__silo__", "__plex__", "__classic_layout_toggle__", "__collapse_categories__", "__continue_watching__", "__up_next__", "__favourites__", "__recent__")
 
 class CategoryAdapter(
     private val onCategoryClick: (CategoryFilter) -> Unit,
-    private val onCategoryStarClick: (CategoryFilter) -> Unit,
-    private val onCategoryLongClick: (CategoryFilter) -> Unit
+    private val onCategoryLongClick: (CategoryFilter) -> Unit,
+    /** Leading glyph for each row - keeps the rail scannable while keeping it compact. */
+    private val iconFor: (CategoryFilter) -> Int = { R.drawable.ic_films },
+    /** Actual service mark for streaming-service category rows (Netflix, Prime, ...). */
+    private val serviceIconFor: (CategoryFilter) -> Int? = { null }
 ) : ListAdapter<CategoryFilter, CategoryAdapter.ViewHolder>(DiffCallback()) {
 
     var selectedId: String? = null
@@ -44,6 +48,16 @@ class CategoryAdapter(
     /** Where D-pad UP from the first rail row should land - the active tab button.
      *  Outside this RecyclerView, so unreachable via nextFocusUpId (see PosterGridAdapter). */
     var topRowFocusUpTargetId: Int = View.NO_ID
+
+    /** TV/landscape compact rail: icon stacked over a short label, no count suffix.
+     *  Portrait phones keep the full-width horizontal menu rows. */
+    var compactRail: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyDataSetChanged()
+            }
+        }
 
     /** RIGHT from a rail row into the content pane, resolved by the Activity (which owns
      *  the content lists). Null/false falls through to framework focus search. */
@@ -100,23 +114,18 @@ class CategoryAdapter(
     }
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val icon: ImageView = itemView.findViewById(R.id.categoryIcon)
         private val label: TextView = itemView.findViewById(R.id.categoryLabel)
-        private val star: ImageView = itemView.findViewById(R.id.categoryStar)
         private val density = itemView.resources.displayMetrics.density
-        // Child-step under a parent/dynamic bucket. 24dp read as too deep once the star
-        // anchored the row's left edge - a subtler half-step keeps the hierarchy visible
-        // without the text drifting halfway across the rail.
+        // Child-step under a parent/dynamic bucket.
         private val childIndentPx = (12 * density).toInt()
         private val chevronDown = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_down)
         private val chevronRight = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_right)
-        // Same bounds as the real chevrons: leaf rows carry this spacer so every label
-        // starts in one column instead of jumping right only on parent rows.
-        private val chevronSpacer = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_spacer)
+        private val compactIconGapPx = (4 * density).toInt()
+        private var appliedLayoutKey: Int? = null
         private var current: CategoryFilter? = null
 
         init {
-            // The row container carries the select/focus chrome; a tap anywhere on it (other
-            // than the star, which is clickable and consumes its own press) opens the category.
             itemView.setOnClickListener { current?.let(onCategoryClick) }
             itemView.setOnLongClickListener {
                 current?.let {
@@ -124,104 +133,113 @@ class CategoryAdapter(
                 }
                 true
             }
-            star.setOnClickListener { current?.let(onCategoryStarClick) }
-            // The star surfaces only while the row or the star itself is focused, so any
-            // focus change on either re-evaluates the shared condition - flipping row to
-            // star keeps it visible, leaving both hides it again.
-            val starRevealListener = View.OnFocusChangeListener { _, _ -> updateStarVisibility() }
-            itemView.setOnFocusChangeListener(starRevealListener)
-            star.setOnFocusChangeListener(starRevealListener)
-            // LEFT from the row must land on this row's star (and RIGHT back), handled
-            // explicitly - nextFocus ids can silently fail across the RecyclerView's
-            // focus-search scope (see the repo's D-pad pattern).
             itemView.setOnKeyListener { _, keyCode, event ->
                 when {
                     event.action != KeyEvent.ACTION_DOWN -> false
-                    keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        // A GONE star can't take focus, so surface it (if pinnable) first; the
-                        // focus listeners keep it consistent from here.
-                        updateStarVisibility()
-                        if (star.visibility == View.VISIBLE) star.requestFocus()
-                        true
-                    }
                     keyCode == KeyEvent.KEYCODE_DPAD_UP -> moveUp()
                     keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> moveDown()
                     keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> onContentFocusRequest?.invoke(itemView) == true
                     else -> false
                 }
             }
-            star.setOnKeyListener { _, keyCode, event ->
-                when {
-                    event.action != KeyEvent.ACTION_DOWN -> false
-                    keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        itemView.requestFocus()
-                        true
-                    }
-                    keyCode == KeyEvent.KEYCODE_DPAD_UP -> moveUp()
-                    // The star sits inside the row, so a DOWN landing on it escapes the rail
-                    // exactly the way one on the row does - same handler, and it steps to the
-                    // next row rather than that row's own star.
-                    keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> moveDown()
-                    else -> false
+        }
+
+        private fun applyRailLayout(compact: Boolean, isChild: Boolean, serviceOnly: Boolean) {
+            val layoutKey = (if (compact) 1 else 0) or (if (serviceOnly) 2 else 0)
+            if (appliedLayoutKey != layoutKey) {
+                appliedLayoutKey = layoutKey
+                val root = itemView as LinearLayout
+                root.orientation =
+                    if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                root.gravity = when {
+                    serviceOnly -> Gravity.CENTER
+                    compact -> Gravity.CENTER_HORIZONTAL
+                    else -> Gravity.CENTER_VERTICAL
                 }
+                val rowPadH = if (compact) {
+                    (2 * density).toInt()
+                } else {
+                    itemView.resources.getDimensionPixelSize(R.dimen.category_row_padding_horizontal)
+                }
+                val rowPadV = itemView.resources.getDimensionPixelSize(R.dimen.category_row_padding_vertical)
+                root.setPaddingRelative(rowPadH, rowPadV, rowPadH, rowPadV)
+                val iconSize = itemView.resources.getDimensionPixelSize(
+                    if (serviceOnly) R.dimen.category_service_icon_size else R.dimen.category_icon_size
+                )
+                icon.layoutParams = (icon.layoutParams as LinearLayout.LayoutParams).apply {
+                    width = iconSize
+                    height = iconSize
+                    marginEnd = if (compact) 0 else itemView.resources.getDimensionPixelSize(R.dimen.category_icon_gap)
+                    bottomMargin = if (compact && !serviceOnly) compactIconGapPx else 0
+                }
+                label.layoutParams = (label.layoutParams as LinearLayout.LayoutParams).apply {
+                    width = if (compact) ViewGroup.LayoutParams.MATCH_PARENT else 0
+                    weight = if (compact) 0f else 1f
+                }
+                label.gravity = if (compact) {
+                    Gravity.CENTER_HORIZONTAL
+                } else {
+                    Gravity.START or Gravity.CENTER_VERTICAL
+                }
+                label.setTextSize(
+                    TypedValue.COMPLEX_UNIT_PX,
+                    itemView.resources.getDimension(
+                        if (compact) R.dimen.category_row_text_compact else R.dimen.category_row_text
+                    )
+                )
             }
+            label.visibility = if (serviceOnly) View.GONE else View.VISIBLE
+            label.maxLines = if (compact) 2 else itemView.resources.getInteger(R.integer.category_row_max_lines)
+            label.setPadding(if (!compact && isChild) childIndentPx else 0, 0, 0, 0)
         }
 
         fun bind(category: CategoryFilter, selected: Boolean) {
             itemView.resetFocusTransform()
-            star.resetFocusTransform()
             current = category
-            val countSuffix = if (category.count >= 0) " (${category.count})" else ""
-            // Keep the provider's own casing. Forcing dynamic buckets to ALL CAPS made
-            // "KIDS & FAMILY" sit beside a Title Case "All" and the same category's
-            // shelf header, and the wider caps truncated counts in the rail.
+            val compact = compactRail
+            val serviceRes = serviceIconFor(category)
+            val serviceOnly = compact && serviceRes != null
+            applyRailLayout(compact, category.isChild, serviceOnly)
+            val countSuffix = if (!compact && category.count >= 0) " (${category.count})" else ""
             val name = category.name.let { if (it.length > 80) it.take(79) + "…" else it }
 
-            val drawable = when {
-                category.isParent && category.expanded -> chevronDown
-                category.isParent && !category.expanded -> chevronRight
-                else -> chevronSpacer
+            if (serviceRes != null) {
+                icon.setImageResource(serviceRes)
+                icon.imageTintList = null
+                icon.contentDescription = name
+            } else {
+                icon.setImageResource(iconFor(category))
+                icon.imageTintList = ColorStateList.valueOf(
+                    icon.context.getColor(if (selected) R.color.primary_light else R.color.text_tertiary)
+                )
+                icon.contentDescription = null
             }
-            label.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
-            label.compoundDrawablePadding = (6 * density).toInt()
 
-            val builder = SpannableStringBuilder(name)
+            val chevron = when {
+                category.isParent && category.expanded -> chevronDown
+                category.isParent -> chevronRight
+                else -> null
+            }
+            label.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null)
+            label.compoundDrawablePadding = (4 * density).toInt()
+
+            val text = SpannableStringBuilder(name)
             if (countSuffix.isNotEmpty()) {
-                val start = builder.length
-                builder.append(countSuffix)
-                builder.setSpan(
+                val start = text.length
+                text.append(countSuffix)
+                text.setSpan(
                     ForegroundColorSpan(ContextCompat.getColor(label.context, R.color.text_tertiary)),
                     start,
-                    builder.length,
+                    text.length,
                     0
                 )
             }
-            label.text = builder
+            label.text = text
 
             itemView.isSelected = selected
             label.setTextColor(
                 label.context.getColor(if (selected) R.color.text_primary else R.color.text_secondary)
             )
-            // Child rows indent under their parent; the container's own horizontal padding
-            // is the base, so only the extra child step lands here.
-            label.setPadding(if (category.isChild) childIndentPx else 0, 0, 0, 0)
-
-            // Star: white when pinned, grey when not, revealed only while the row or the
-            // star itself is focused - D-pad users see what they can pin as they land on
-            // it. Unpinnable rows ("All", toggles) stay hidden forever: a dead star reads
-            // as a broken one. updateStarVisibility() reads live focus state, so a recycled
-            // row lands in the correct state - a focused row re-shows the star, an unfocused
-            // one never keeps a stale star from a prior bind.
-            star.setImageResource(if (category.pinned) R.drawable.ic_star_filled else R.drawable.ic_star)
-            star.imageTintList = ColorStateList.valueOf(
-                star.context.getColor(if (category.pinned) R.color.text_primary else R.color.text_secondary)
-            )
-            // Glyph alone gives TalkBack nothing - announce what a press would now do
-            // (same per-bind swap as EpisodeAdapter's check button).
-            star.contentDescription = star.context.getString(
-                if (category.pinned) R.string.unpin_category else R.string.pin_category
-            )
-            updateStarVisibility()
         }
 
         /** DOWN to the next rail row, performed here rather than left to the framework.
@@ -281,25 +299,6 @@ class CategoryAdapter(
             return true
         }
 
-        /** Reveals the star only while the row or the star itself has focus. Rows that
-         *  can never be pinned never reveal it - the "All" row (id == null) and the
-         *  three inert rows (Newest / Jellyfin / classic-layout toggle, see
-         *  NON_PINNABLE_CATEGORY_IDS) stay star-free regardless of focus. Called from
-         *  both focus-change listeners, the DPAD_LEFT handler (to surface the star
-         *  before requestFocus), and the end of every bind (so recycled rows land in
-         *  the live-focus state). */
-        private fun updateStarVisibility() {
-            // INVISIBLE, not GONE: the star's slot is part of the label column, and
-            // collapsing it shifted the focused row's text left of every other row.
-            // An invisible star still cannot take focus, and the LEFT handler below
-            // surfaces it (sets VISIBLE) before asking for focus.
-            if (current?.id == null || current?.id in NON_PINNABLE_CATEGORY_IDS) {
-                star.visibility = View.INVISIBLE
-                return
-            }
-            val show = itemView.hasFocus() || star.hasFocus()
-            star.visibility = if (show) View.VISIBLE else View.INVISIBLE
-        }
     }
 
     class DiffCallback : DiffUtil.ItemCallback<CategoryFilter>() {

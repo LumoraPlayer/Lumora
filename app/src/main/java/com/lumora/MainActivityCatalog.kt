@@ -99,12 +99,13 @@ internal suspend fun MainActivity.classifyAndShow(preserveUi: Boolean = false) {
     // only when nothing is covering the content.
     if (hasContent) {
         binding.liveContent.bindAdapterIfChanged(liveAdapter)
-        binding.seriesContent.bindAdapterIfChanged(seriesShelfAdapter)
-        binding.filmsContent.bindAdapterIfChanged(filmsShelfAdapter)
         binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
         binding.homeContent.bindAdapterIfChanged(homeShelfAdapter)
         seriesShelfAdapter.submitList(seriesShelves)
         filmsShelfAdapter.submitList(filmShelves)
+        // The browsing tabs now open on a single poster grid, not horizontal shelves.
+        bindVodGridPreview(1)
+        bindVodGridPreview(2)
     }
 
     // A settings/search overlay owns the whole content slot while it's up. Toggling a
@@ -242,10 +243,10 @@ internal fun MainActivity.classifyAndShowLiveFirst() {
             // live side): on warm/stale-cache starts this is the only bind that runs, so
             // the sidebar and Home/shelf panes would otherwise stay blank.
             binding.liveContent.bindAdapterIfChanged(liveAdapter)
-            binding.seriesContent.bindAdapterIfChanged(seriesShelfAdapter)
-            binding.filmsContent.bindAdapterIfChanged(filmsShelfAdapter)
             binding.categorySidebar.bindAdapterIfChanged(categoryAdapter)
             binding.homeContent.bindAdapterIfChanged(homeShelfAdapter)
+            bindVodGridPreview(1)
+            bindVodGridPreview(2)
         }
         // Settings/search overlays own the whole content slot while up - defer chrome
         // swaps to their dismiss handlers, same as classifyAndShow().

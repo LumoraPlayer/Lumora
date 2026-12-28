@@ -19,12 +19,10 @@ import java.util.zip.GZIPOutputStream
  * Disk snapshot of the Films/Series screen model.
  *
  * The raw catalogue lives in Room and the derived category rows have their own
- * [DerivedCache] file, but the landing shelves were always rebuilt at process start:
- * [MainActivity.buildVodShelves] runs one grouped query per category row, and a large
- * panel has hundreds of them. That rebuild - not the network, which is TTL-gated - is
- * what made the tabs slow after a restart. This stores the bounded shelves, their resident
- * cards and the version groups, so the next launch can paint immediately and only fall
- * back to the queries when the catalogue or a shaping pref changed.
+ * [DerivedCache] file, but the lead shelves (personal row + Newest preview) and resident
+ * preview cards still take database work to assemble. This stores those bounded shelves,
+ * their resident cards and the version groups, so the next launch can paint the poster
+ * grid preview immediately and only rebuild when the catalogue or a shaping pref changed.
  *
  * The file is gzipped JSON and app-private. It carries a format version and a debug flag.
  * The models it serialises are kept by name in proguard-rules.pro, so R8 no longer changes
