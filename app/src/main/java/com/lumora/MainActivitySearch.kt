@@ -31,6 +31,15 @@ internal fun MainActivity.isTouchDevice(): Boolean =
     packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
 
 /**
+ * The app's own D-pad/rotary-driven keyboard is used on non-touch devices and on the projected
+ * car display. The car display runs on a phone that usually still reports a touchscreen, but
+ * the head unit may have none (or only a rotary controller), and the platform IME cannot be
+ * operated with DPAD/ENTER there. The in-app keyboard lives in the same focus tree as the
+ * results, so a rotary controller can type and pick results without any touch input.
+ */
+internal fun MainActivity.usesOnScreenKeyboard(): Boolean = !isTouchDevice() || isOnCarDisplay()
+
+/**
  * Whether the Cast chip belongs to this result filter.
  *
  * Cast and EPG are facets of their own, not of Films, Series or Live - a person is not a
@@ -61,7 +70,7 @@ internal fun MainActivity.showSearchDialog(initialQuery: String? = null) {
     activeSettingsOverlay?.dismiss()
     val searchView = layoutInflater.inflate(R.layout.dialog_search, null)
     val input = searchView.findViewById<EditText>(R.id.searchInput)
-    val touchDevice = isTouchDevice()
+    val touchDevice = !usesOnScreenKeyboard()
     // The app-drawn caret stands in for the field's own (which never shows while the field
     // is deliberately non-focusable on TV). A touch device keeps the field focusable and
     // the IME's own cursor, so the stand-in stays hidden there.

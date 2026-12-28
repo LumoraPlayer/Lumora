@@ -11,6 +11,7 @@ import com.lumora.model.Channel
 import com.lumora.model.MediaType
 import com.lumora.parser.XtreamClient
 import com.lumora.player.playback.CatchUpUrlBuilder
+import com.lumora.ui.takeDpadFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,7 +103,33 @@ internal fun MainActivity.showLiveTabMenu() {
         // The caret points down again as soon as the menu is gone, and the tab gets its
         // focus ring back if the menu was opened from the D-pad.
         binding.tabLiveChevron.animate().rotation(0f).setDuration(140).start()
-        if (!isFinishing && !isDestroyed) binding.tabLive.requestFocus()
+        if (!isFinishing && !isDestroyed) binding.tabLive.takeDpadFocus()
+    }
+    // The popup is its own input window, so Activity-level rotary handling never sees its
+    // generic motion events. Route them through the same controller focus path as the rest
+    // of the app (real D-pad keys keep using the popup's own focus chain).
+    view.setOnGenericMotionListener { v, event ->
+        if (!v.isOnCarDisplay()) return@setOnGenericMotionListener false
+        fun dispatchPopupKey(action: Int, keyCode: Int): Boolean {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            return v.dispatchKeyEvent(android.view.KeyEvent(downTime, downTime, action, keyCode, 0))
+        }
+        val direction = carControllerScrollDirection(event)
+        if (direction != 0) {
+            handleControllerStep(
+                root = v,
+                focusDirection = if (direction > 0) View.FOCUS_DOWN else View.FOCUS_UP,
+                dispatchKey = ::dispatchPopupKey,
+                allowOrderFallback = true
+            )
+            return@setOnGenericMotionListener true
+        }
+        if (isCarControllerButtonPress(event)) {
+            handleControllerSelect(root = v, dispatchKey = ::dispatchPopupKey)
+            return@setOnGenericMotionListener true
+        }
+        if (isCarControllerButtonRelease(event)) return@setOnGenericMotionListener true
+        false
     }
     val liveRow = view.findViewById<View>(R.id.liveMenuLive)
     val sportsRow = view.findViewById<View>(R.id.liveMenuSports)
@@ -190,7 +217,7 @@ internal fun MainActivity.showLiveTabMenu() {
     // The other rows are one D-pad DOWN (or a click) away. This also covers opening the
     // menu from Catch Up or from Multiview add mode, where Live TV is the row that leaves
     // the current pane.
-    liveRow.requestFocus()
+    liveRow.takeDpadFocus()
 }
 
 internal fun MainActivity.dismissLiveTabMenu() {

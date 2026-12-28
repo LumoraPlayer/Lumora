@@ -8,7 +8,9 @@ import android.content.DialogInterface
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -18,7 +20,16 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatDialog
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.lumora.CarKeyGuard
 import com.lumora.R
+import com.lumora.carControllerDirectionForKeyCode
+import com.lumora.carControllerScrollDirection
+import com.lumora.handleControllerSelect
+import com.lumora.handleControllerStep
+import com.lumora.isCarControllerButtonPress
+import com.lumora.isCarControllerButtonRelease
+import com.lumora.isCarControllerSelectKey
+import com.lumora.isOnCarDisplay
 import com.lumora.ui.takeDpadFocus
 import com.lumora.ui.watchDpadFocus
 
@@ -42,6 +53,28 @@ open class LumoraDialog(context: Context) : AppCompatDialog(context, R.style.The
         const val BUTTON_POSITIVE = DialogInterface.BUTTON_POSITIVE
         const val BUTTON_NEGATIVE = DialogInterface.BUTTON_NEGATIVE
         const val BUTTON_NEUTRAL = DialogInterface.BUTTON_NEUTRAL
+
+        /** Showing dialogs, bottom-to-top. Weak so a dismissed/destroyed dialog can't leak. */
+        private val activeDialogs = mutableListOf<java.lang.ref.WeakReference<LumoraDialog>>()
+
+        /** Top-most showing dialog, for projected hosts that route controller input to the
+         *  Activity window rather than the dialog's own window. */
+        internal fun topActiveDialog(): LumoraDialog? {
+            activeDialogs.removeAll { ref ->
+                val dialog = ref.get()
+                dialog == null || !dialog.isShowing
+            }
+            return activeDialogs.lastOrNull()?.get()
+        }
+
+        private fun registerActive(dialog: LumoraDialog) {
+            activeDialogs.removeAll { it.get() === dialog || it.get() == null }
+            activeDialogs.add(java.lang.ref.WeakReference(dialog))
+        }
+
+        private fun unregisterActive(dialog: LumoraDialog) {
+            activeDialogs.removeAll { it.get() === dialog || it.get() == null }
+        }
     }
 
     /** Called when a choice row is picked. The dialog does not dismiss by itself (same
@@ -302,6 +335,7 @@ open class LumoraDialog(context: Context) : AppCompatDialog(context, R.style.The
         val hostWindow = hostActivity()?.window
         parkHostFocus(hostWindow)
         super.show()
+        registerActive(this)
         window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -333,6 +367,7 @@ open class LumoraDialog(context: Context) : AppCompatDialog(context, R.style.The
 
     override fun dismiss() {
         super.dismiss()
+        unregisterActive(this)
         val host = hostFocusedView
         hostFocusedView = null
         val decor = hostActivity()?.window?.decorView ?: return
@@ -344,6 +379,76 @@ open class LumoraDialog(context: Context) : AppCompatDialog(context, R.style.The
             if (host != null && host.isShown && host.isFocusable) host.takeDpadFocus()
             watchDpadFocus(decor)
         }
+    }
+
+    private fun dispatchControllerKey(action: Int, keyCode: Int): Boolean =
+        super.dispatchKeyEvent(KeyEvent(action, keyCode))
+
+    /**
+     * A projected car display can be driven by a rotary controller whose scroll/press events
+     * arrive as generic motion events rather than keys. Route them through the same explicit
+     * focus search/activation path as the Activity; dialogs have their own window, so the
+     * Activity-level dispatcher never sees these.
+     */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val decor = window?.decorView
+        if (decor != null && decor.isOnCarDisplay()) {
+            val direction = carControllerScrollDirection(event)
+            if (direction != 0) {
+                val focusDirection = if (direction > 0) View.FOCUS_DOWN else View.FOCUS_UP
+                handleControllerStep(
+                    root = decor,
+                    focusDirection = focusDirection,
+                    dispatchKey = ::dispatchControllerKey,
+                    allowOrderFallback = true
+                )
+                return true
+            }
+            if (isCarControllerButtonPress(event)) {
+                handleControllerSelect(decor, dispatchKey = ::dispatchControllerKey)
+                return true
+            }
+            if (isCarControllerButtonRelease(event)) return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val decor = window?.decorView
+        if (decor != null && decor.isOnCarDisplay()) {
+            val direction = carControllerDirectionForKeyCode(event.keyCode)
+            if (direction != 0) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    handleControllerStep(
+                        root = decor,
+                        focusDirection = direction,
+                        dispatchKey = ::dispatchControllerKey,
+                        allowOrderFallback = direction == View.FOCUS_UP ||
+                            direction == View.FOCUS_DOWN
+                    )
+                }
+                return true
+            }
+            if (isCarControllerSelectKey(event.keyCode)) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            CarKeyGuard.markDown(event.keyCode, event.eventTime)
+                            handleControllerSelect(decor, dispatchKey = ::dispatchControllerKey)
+                        }
+                        return true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (!CarKeyGuard.consumeUp(event.keyCode, event.eventTime)) {
+                            handleControllerSelect(decor, dispatchKey = ::dispatchControllerKey)
+                        }
+                        return true
+                    }
+                    else -> return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun installFullscreenContent() {

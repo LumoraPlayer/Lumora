@@ -1152,6 +1152,8 @@ class MainActivity : AppCompatActivity() {
     private var carDisclaimerDialog: LumoraDialog? = null
     /** Center-button release after a down event that already dismissed the disclaimer. */
     private var carDisclaimerKeyCode = android.view.KeyEvent.KEYCODE_UNKNOWN
+    /** Guards against re-entering the car controller key handler for its own synthetic keys. */
+    private var syntheticCarKeyDispatch = false
     internal var resumePromptShown = false
     /** The "Resume playback?" prompt [resumePromptShown] produced, while it's showing.
      *  It's non-cancelable, so once up it owns the window: Back gets swallowed and its two
@@ -1984,47 +1986,21 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnDismissListener {
             mainHandler.removeCallbacks(autoAccept)
             if (carDisclaimerDialog === dialog) carDisclaimerDialog = null
-            carFocusCandidate()?.let { target ->
-                target.isFocusableInTouchMode = true
-                target.requestFocus()
-            }
+            carFocusCandidate()?.takeDpadFocus()
         }
         dialog.show()
     }
 
     /** Center/select events a projected rotary host can inject for the focused action. */
-    private fun isCarDisclaimerAcceptKey(keyCode: Int): Boolean = keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-        keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-        keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
-        keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A ||
-        keyCode == android.view.KeyEvent.KEYCODE_SPACE ||
-        keyCode == android.view.KeyEvent.KEYCODE_NAVIGATE_IN
+    private fun isCarDisclaimerAcceptKey(keyCode: Int): Boolean =
+        isCarControllerSelectKey(keyCode) || keyCode == android.view.KeyEvent.KEYCODE_SPACE
 
     /** Rotation/nudge variants used by Android Auto and OEM head units. */
-    private fun isCarDisclaimerNavigationKey(keyCode: Int): Boolean = keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP ||
-        keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN ||
-        keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
-        keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
-        keyCode == android.view.KeyEvent.KEYCODE_TAB ||
-        keyCode == android.view.KeyEvent.KEYCODE_NAVIGATE_NEXT ||
-        keyCode == android.view.KeyEvent.KEYCODE_NAVIGATE_PREVIOUS ||
-        keyCode == android.view.KeyEvent.KEYCODE_SYSTEM_NAVIGATION_UP ||
-        keyCode == android.view.KeyEvent.KEYCODE_SYSTEM_NAVIGATION_DOWN ||
-        keyCode == android.view.KeyEvent.KEYCODE_SYSTEM_NAVIGATION_LEFT ||
-        keyCode == android.view.KeyEvent.KEYCODE_SYSTEM_NAVIGATION_RIGHT
-
-    /** Android Auto projection uses AXIS_SCROLL; accept OEMs that expose a rotary axis as vertical or horizontal. */
-    private fun isCarRotaryScroll(event: MotionEvent): Boolean =
-        event.actionMasked == MotionEvent.ACTION_SCROLL &&
-            event.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER) &&
-            (event.getAxisValue(MotionEvent.AXIS_SCROLL) != 0f ||
-                event.getAxisValue(MotionEvent.AXIS_VSCROLL) != 0f ||
-                event.getAxisValue(MotionEvent.AXIS_HSCROLL) != 0f)
-
-    /** A few head units send the knob press as a rotary-encoder button press instead of a key. */
-    private fun isCarRotaryButtonPress(event: MotionEvent): Boolean =
-        event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
-            event.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER)
+    private fun isCarDisclaimerNavigationKey(keyCode: Int): Boolean =
+        carControllerDirectionForKeyCode(keyCode) != 0 ||
+            keyCode == android.view.KeyEvent.KEYCODE_TAB ||
+            keyCode == android.view.KeyEvent.KEYCODE_NAVIGATE_NEXT ||
+            keyCode == android.view.KeyEvent.KEYCODE_NAVIGATE_PREVIOUS
 
     /** Dialog window dispatch, not a child listener: projected rotary events may have no focus yet. */
     private inner class CarDisclaimerDialog(context: Context) : LumoraDialog(context) {
@@ -2043,38 +2019,18 @@ class MainActivity : AppCompatActivity() {
             return super.dispatchTouchEvent(event)
         }
 
-        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-            if (isCarRotaryScroll(event)) {
-                focusCarDisclaimerButton(this)
-                return true
-            }
-            if (isCarRotaryButtonPress(event)) {
-                getButton(LumoraDialog.BUTTON_POSITIVE)?.performClick()
-                return true
-            }
-            return super.dispatchGenericMotionEvent(event)
-        }
-
         override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-            if (isCarDisclaimerNavigationKey(event.keyCode)) {
-                focusCarDisclaimerButton(this)
+            // The warning is mandatory; Back must not dismiss it (or leave the app behind it).
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) return true
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_SPACE) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    getButton(LumoraDialog.BUTTON_POSITIVE)?.performClick()
+                }
                 return true
             }
-            if (!isCarDisclaimerAcceptKey(event.keyCode)) {
-                return super.dispatchKeyEvent(event)
-            }
-
-            // Most hosts send DOWN + UP. Some projected head units only deliver one edge of
-            // the click, so perform on the first edge we receive and consume both possibilities.
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                carDisclaimerKeyCode = event.keyCode
-                getButton(LumoraDialog.BUTTON_POSITIVE)?.performClick()
-            } else if (event.action == android.view.KeyEvent.ACTION_UP &&
-                carDisclaimerKeyCode != event.keyCode
-            ) {
-                getButton(LumoraDialog.BUTTON_POSITIVE)?.performClick()
-            }
-            return true
+            // Everything else (navigation, center/select, generic rotation from the base
+            // LumoraDialog) goes through the shared controller path.
+            return super.dispatchKeyEvent(event)
         }
     }
 
@@ -2082,8 +2038,7 @@ class MainActivity : AppCompatActivity() {
     private fun focusCarDisclaimerButton(dialog: LumoraDialog) {
         dialog.getButton(LumoraDialog.BUTTON_POSITIVE)?.apply {
             isFocusable = true
-            isFocusableInTouchMode = true
-            requestFocus()
+            takeDpadFocus()
         }
     }
 
@@ -2094,42 +2049,99 @@ class MainActivity : AppCompatActivity() {
         binding.tabSeries, binding.tabDiscover, binding.btnSearch, binding.btnSettings,
     ).firstOrNull { it.isShown }
 
-    /** A focused target the knob can drive. A projected car window is often in touch mode
-     *  with nothing focused, where requestFocus() on a view that is not focusable-in-touch-mode
-     *  fails - force it, the same trick the disclaimer handoff and focusCarDisclaimerButton use. */
-    // View.FOCUS_FORWARD is a documented direction for focusSearch(); lint's constant list
-    // only names the four geometric ones.
-    @android.annotation.SuppressLint("WrongConstant")
-    private fun carEnsureFocus(): View? {
-        currentFocus?.takeIf { it.isShown && it.isFocusable }?.let { return it }
-        val target = carFocusCandidate() ?: binding.root.focusSearch(View.FOCUS_FORWARD) ?: return null
-        target.isFocusableInTouchMode = true
-        if (!target.requestFocus()) {
-            // Not laid out yet - retry on the next frame, like FullScreenOverlay.show() does.
-            target.post { if (currentFocus == null) target.requestFocus() }
+    /** Fallback focus for the active screen layer when controller input arrives with focus
+     *  missing or parked on a dead container. */
+    private fun carFocusFallback(): View? {
+        activeSettingsOverlay?.view?.takeIf { it.isShown }?.let { view ->
+            firstControllerFocusTarget(view)?.let { return it }
         }
-        return target
+        activeSearchOverlay?.view?.takeIf { it.isShown }?.let { view ->
+            firstControllerFocusTarget(view)?.let { return it }
+        }
+        if (isPlayerVisible) {
+            if (binding.playerSideMenu.isShown) {
+                firstControllerFocusTarget(binding.playerSideMenu)?.let { return it }
+            }
+            if (binding.controlsOverlay.isShown) {
+                firstControllerFocusTarget(binding.controlsOverlay)?.let { return it }
+            }
+            listOf(binding.btnSkipSegment, binding.btnPlayPause)
+                .firstOrNull { it.isShown }?.let { return it }
+        }
+        if (isMultiviewVisible) {
+            if (binding.multiviewBar.isShown) {
+                firstControllerFocusTarget(binding.multiviewBar)?.let { return it }
+            }
+            if (binding.multiviewGrid.isShown) {
+                firstControllerFocusTarget(binding.multiviewGrid)?.let { return it }
+            }
+        }
+        if (isContentDetailVisible && binding.contentDetailLayout.isShown) {
+            binding.detailBackButton.takeIf { it.isShown }?.let { return it }
+            firstControllerFocusTarget(binding.contentDetailLayout)?.let { return it }
+        }
+        if (isPersonDetailVisible && binding.personDetailLayout.isShown) {
+            binding.personBackButton.takeIf { it.isShown }?.let { return it }
+            firstControllerFocusTarget(binding.personDetailLayout)?.let { return it }
+        }
+        if (binding.emptyState.isShown && binding.emptyChooseProvider.isShown) {
+            return binding.emptyChooseProvider
+        }
+        return carFocusCandidate() ?: firstControllerFocusTarget(binding.root)
     }
 
-    /** One focus move per rotary notch through the real key path. */
-    private fun dispatchCarRotaryStep(direction: Int): Boolean {
-        carEnsureFocus()
-        val keyCode = if (direction > 0) android.view.KeyEvent.KEYCODE_DPAD_DOWN
-        else android.view.KeyEvent.KEYCODE_DPAD_UP
-        sendSyntheticDpad(keyCode)
-        return true
+    /** Dispatch a synthetic controller key through the normal Activity key path (handlers,
+     *  OnKeyListeners, and onKeyDown), without re-entering the car controller dispatcher. */
+    private fun dispatchSyntheticCarKey(action: Int, keyCode: Int): Boolean {
+        val previous = syntheticCarKeyDispatch
+        syntheticCarKeyDispatch = true
+        return try {
+            dispatchKeyEvent(android.view.KeyEvent(action, keyCode))
+        } finally {
+            syntheticCarKeyDispatch = previous
+        }
     }
 
-    /** A rotary press selects/activates whatever holds focus, exactly like a remote's center key. */
-    private fun dispatchCarRotarySelect(): Boolean {
-        carEnsureFocus()
-        sendSyntheticDpad(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-        return true
-    }
-
-    private fun sendSyntheticDpad(keyCode: Int) {
-        dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode))
-        dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode))
+    /** Controller navigation/select keys arriving as real KeyEvents on the car display. */
+    private fun handleCarControllerKey(event: android.view.KeyEvent): Boolean {
+        val direction = carControllerDirectionForKeyCode(event.keyCode)
+        if (direction != 0) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                handleControllerStep(
+                    root = binding.root,
+                    focusDirection = direction,
+                    fallback = { carFocusFallback() },
+                    dispatchKey = ::dispatchSyntheticCarKey,
+                    allowOrderFallback = direction == View.FOCUS_UP || direction == View.FOCUS_DOWN
+                )
+            }
+            return true
+        }
+        if (!isCarControllerSelectKey(event.keyCode)) return false
+        return when (event.action) {
+            android.view.KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    CarKeyGuard.markDown(event.keyCode, event.eventTime)
+                    handleControllerSelect(
+                        root = binding.root,
+                        fallback = { carFocusFallback() },
+                        dispatchKey = ::dispatchSyntheticCarKey
+                    )
+                }
+                true
+            }
+            android.view.KeyEvent.ACTION_UP -> {
+                if (!CarKeyGuard.consumeUp(event.keyCode, event.eventTime)) {
+                    handleControllerSelect(
+                        root = binding.root,
+                        fallback = { carFocusFallback() },
+                        dispatchKey = ::dispatchSyntheticCarKey
+                    )
+                }
+                true
+            }
+            else -> true
+        }
     }
 
     /**
@@ -2148,9 +2160,9 @@ class MainActivity : AppCompatActivity() {
      * focus: the knob's press arrives as DPAD_CENTER/ENTER rather than a tap, so it lands on
      * nothing, and a unit that reports rotation as a scroll rather than DPAD_UP/DOWN never
      * takes the window out of touch mode either. The dialog is then undismissable and the app
-     * unreachable behind it. Focusing the button *in touch mode* gives the first press a
-     * target, and shows the driver what it will do. Keys are left to flow to the focused view
-     * so a dialog with more than one button can still be moved across.
+     * unreachable behind it. Focusing the button leaves touch mode and shows the driver what
+     * the next press will do; keys are left to flow to the focused view so a dialog with more
+     * than one button can still be moved across.
      */
     private fun LumoraDialog.focusDefaultButtonForCarInput() {
         if (!isOnCarDisplay()) return
@@ -2639,6 +2651,8 @@ class MainActivity : AppCompatActivity() {
         }
         carDisclaimerDialog = null
         carDisclaimerKeyCode = android.view.KeyEvent.KEYCODE_UNKNOWN
+        syntheticCarKeyDispatch = false
+        CarKeyGuard.reset()
         unregisterTrackerNetworkCallback()
         super.onDestroy()
         // Keyed by View, nothing ever removed entries - drop it so this Activity's
@@ -2677,6 +2691,8 @@ class MainActivity : AppCompatActivity() {
             // press should reach, and letting Back fall through to the system would just
             // finish the Activity on top of a block the next launch would show again.
             if (isForceUpdateBlocked) return
+            // The driving warning is mandatory and Back must not dismiss it or the app.
+            if (carDisclaimerDialog?.isShowing == true) return
             if (handleBackNavigation()) return
             showExitConfirmation()
         }
@@ -3008,38 +3024,54 @@ class MainActivity : AppCompatActivity() {
                     "windowFocus=${binding.root.hasWindowFocus()}"
             )
         }
+        if (!isOnCarDisplay()) return super.dispatchGenericMotionEvent(event)
         val dialog = carDisclaimerDialog
         if (dialog?.isShowing == true) {
-            if (isCarRotaryScroll(event)) {
+            if (carControllerScrollDirection(event) != 0) {
                 focusCarDisclaimerButton(dialog)
                 return true
             }
-            if (isCarRotaryButtonPress(event)) {
+            if (isCarControllerButtonPress(event)) {
                 dialog.getButton(LumoraDialog.BUTTON_POSITIVE)?.performClick()
                 return true
             }
+            if (isCarControllerButtonRelease(event)) return true
         }
-        // After the disclaimer, a rotary head unit still sends the knob as generic motion and
-        // no keys at all - translate it into the same D-pad events a remote would send, so
-        // adapter OnKeyListeners, nextFocus* wiring and the Activity's own key handling apply.
-        // Only the projected display and only a rotary-encoder source: phones, TVs and touch
-        // input on a car screen keep behaving exactly as before.
-        if (isOnCarDisplay() && event.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER) &&
-            binding.root.hasWindowFocus()
-        ) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_SCROLL -> {
-                    val direction = carRotaryDirection(
-                        event.getAxisValue(MotionEvent.AXIS_SCROLL),
-                        event.getAxisValue(MotionEvent.AXIS_VSCROLL),
-                        event.getAxisValue(MotionEvent.AXIS_HSCROLL)
-                    )
-                    if (direction != 0) return dispatchCarRotaryStep(direction)
-                }
-                MotionEvent.ACTION_BUTTON_PRESS -> return dispatchCarRotarySelect()
-                MotionEvent.ACTION_BUTTON_RELEASE -> return true
+        // Some projected hosts route controller input to the Activity window even while a
+        // dialog has focus. Hand it to the top-most showing dialog rather than navigating
+        // the activity behind it.
+        if (dialog?.isShowing != true) {
+            val topDialog = LumoraDialog.topActiveDialog()
+            if (topDialog != null && topDialog.isShowing &&
+                topDialog.dispatchGenericMotionEvent(event)
+            ) {
+                return true
             }
         }
+        // Accept any rotation/button source on the projected display, not just
+        // SOURCE_ROTARY_ENCODER: Android Auto and OEM head units report the same knob as a
+        // virtual mouse, trackball or generic button device depending on the car.
+        if (!binding.root.hasWindowFocus()) return super.dispatchGenericMotionEvent(event)
+        val direction = carControllerScrollDirection(event)
+        if (direction != 0) {
+            handleControllerStep(
+                root = binding.root,
+                focusDirection = if (direction > 0) View.FOCUS_DOWN else View.FOCUS_UP,
+                fallback = { carFocusFallback() },
+                dispatchKey = ::dispatchSyntheticCarKey,
+                allowOrderFallback = true
+            )
+            return true
+        }
+        if (isCarControllerButtonPress(event)) {
+            handleControllerSelect(
+                root = binding.root,
+                fallback = { carFocusFallback() },
+                dispatchKey = ::dispatchSyntheticCarKey
+            )
+            return true
+        }
+        if (isCarControllerButtonRelease(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
 
@@ -3094,6 +3126,19 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             return true
+        }
+        if (!syntheticCarKeyDispatch && isOnCarDisplay()) {
+            val topDialog = LumoraDialog.topActiveDialog()
+            if (topDialog != null && topDialog !== disclaimer && topDialog.isShowing &&
+                topDialog.dispatchKeyEvent(event)
+            ) {
+                return true
+            }
+            // The projected car display accepts controller keys from any source/scheme.
+            // Handle navigation and selection here so touch mode is left and focus moves
+            // through an explicit FocusFinder search rather than relying solely on the
+            // framework stage.
+            if (handleCarControllerKey(event)) return true
         }
         // Some TV boxes start a fresh window in touch mode (or a touch/air-mouse tap leaves
         // it there), with focus parked on the root frame: a plain D-pad press then does

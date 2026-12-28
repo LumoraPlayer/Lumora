@@ -70,7 +70,7 @@ internal fun MainActivity.showDiscoverSearchOverlay() {
     applyPanelWidth(view.findViewById(R.id.discoverSearchPanel), R.dimen.search_panel_width)
     // Same split as the main search overlay: TV drives the field from the app's keyboard
     // (the platform IME covers the whole app there); a phone/tablet uses its own IME.
-    val touchDevice = isTouchDevice()
+    val touchDevice = !usesOnScreenKeyboard()
     input.showSoftInputOnFocus = touchDevice
     if (touchDevice) {
         keyboard.visibility = View.GONE
