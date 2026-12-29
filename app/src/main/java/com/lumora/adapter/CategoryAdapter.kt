@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -114,7 +115,9 @@ class CategoryAdapter(
     }
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val iconFrame: View = itemView.findViewById(R.id.categoryIconFrame)
         private val icon: ImageView = itemView.findViewById(R.id.categoryIcon)
+        private val compactChevron: ImageView = itemView.findViewById(R.id.categoryChevron)
         private val label: TextView = itemView.findViewById(R.id.categoryLabel)
         private val density = itemView.resources.displayMetrics.density
         // Child-step under a parent/dynamic bucket.
@@ -122,9 +125,6 @@ class CategoryAdapter(
         private val chevronDown = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_down)
         private val chevronRight = ContextCompat.getDrawable(itemView.context, R.drawable.ic_chevron_right)
         private val compactIconGapPx = (4 * density).toInt()
-        // A compact row only has ~52dp of content width; the 16dp chevron left ~24dp for
-        // the label and split single words like ENGLISH and Cinema mid-word.
-        private val compactChevronPx = (9 * density).toInt()
         private var appliedLayoutKey: Int? = null
         private var current: CategoryFilter? = null
 
@@ -167,7 +167,7 @@ class CategoryAdapter(
                 val iconSize = itemView.resources.getDimensionPixelSize(
                     if (compact) R.dimen.category_service_icon_size else R.dimen.category_icon_size
                 )
-                icon.layoutParams = (icon.layoutParams as LinearLayout.LayoutParams).apply {
+                iconFrame.layoutParams = (iconFrame.layoutParams as LinearLayout.LayoutParams).apply {
                     width = iconSize
                     height = iconSize
                     marginEnd = if (compact) 0 else itemView.resources.getDimensionPixelSize(R.dimen.category_icon_gap)
@@ -182,15 +182,8 @@ class CategoryAdapter(
                 } else {
                     Gravity.START or Gravity.CENTER_VERTICAL
                 }
-                label.setTextSize(
-                    TypedValue.COMPLEX_UNIT_PX,
-                    itemView.resources.getDimension(
-                        if (compact) R.dimen.category_row_text_compact else R.dimen.category_row_text
-                    )
-                )
             }
             label.visibility = View.VISIBLE
-            label.maxLines = if (compact) 2 else itemView.resources.getInteger(R.integer.category_row_max_lines)
             label.setPadding(if (!compact && isChild) childIndentPx else 0, 0, 0, 0)
         }
 
@@ -220,14 +213,47 @@ class CategoryAdapter(
                 category.isParent -> chevronRight
                 else -> null
             }
-            if (chevron != null) {
-                val size = if (compact) compactChevronPx else chevron.intrinsicWidth
-                chevron.setBounds(0, 0, size, size)
-                label.setCompoundDrawablesRelative(null, null, chevron, null)
-            } else {
+            if (compact) {
+                // A single long word (Documentary, Entertainment, ...) must not break
+                // mid-word in the narrow rail: fit it to one line by shrinking slightly.
+                // Multi-word provider names still get two lines at the normal size.
+                val multiWord = name.contains(' ')
+                label.maxLines = if (multiWord) 2 else 1
                 label.setCompoundDrawablesRelative(null, null, null, null)
+                if (multiWord) {
+                    TextViewCompat.setAutoSizeTextTypeWithDefaults(label, TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
+                    label.setTextSize(
+                        TypedValue.COMPLEX_UNIT_PX,
+                        itemView.resources.getDimension(R.dimen.category_row_text_compact)
+                    )
+                } else {
+                    TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                        label, 7, 9, 1, TypedValue.COMPLEX_UNIT_SP
+                    )
+                }
+                compactChevron.visibility = if (chevron != null) View.VISIBLE else View.GONE
+                if (chevron != null) {
+                    compactChevron.rotation = if (category.expanded) 90f else 0f
+                    compactChevron.imageTintList = ColorStateList.valueOf(
+                        icon.context.getColor(if (selected) R.color.primary_light else R.color.text_tertiary)
+                    )
+                }
+            } else {
+                compactChevron.visibility = View.GONE
+                TextViewCompat.setAutoSizeTextTypeWithDefaults(label, TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
+                label.maxLines = itemView.resources.getInteger(R.integer.category_row_max_lines)
+                label.setTextSize(
+                    TypedValue.COMPLEX_UNIT_PX,
+                    itemView.resources.getDimension(R.dimen.category_row_text)
+                )
+                if (chevron != null) {
+                    chevron.setBounds(0, 0, chevron.intrinsicWidth, chevron.intrinsicHeight)
+                    label.setCompoundDrawablesRelative(null, null, chevron, null)
+                } else {
+                    label.setCompoundDrawablesRelative(null, null, null, null)
+                }
+                label.compoundDrawablePadding = (4 * density).toInt()
             }
-            label.compoundDrawablePadding = ((if (compact) 1 else 4) * density).toInt()
 
             val text = SpannableStringBuilder(name)
             if (countSuffix.isNotEmpty()) {

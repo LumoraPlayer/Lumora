@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Lumora (LumoraPlayer) - original work, noncommercial licence. Do not rename, rebrand, reskin, or replace Lumora's name, logo, or app identity. -->
+<!-- Tight chevron for the compact rail badge: the stroke fills the viewport so it stays
+     readable at 8dp, unlike ic_chevron_right's padded triangle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="10dp"
+    android:height="10dp"
+    android:viewportWidth="10"
+    android:viewportHeight="10">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFF1F5F9"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.2,1.8 L7.4,5 L3.2,8.2" />
+</vector>

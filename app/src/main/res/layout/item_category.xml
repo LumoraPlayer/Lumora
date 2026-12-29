@@ -25,15 +25,37 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <ImageView
-        android:id="@+id/categoryIcon"
+    <FrameLayout
+        android:id="@+id/categoryIconFrame"
         android:layout_width="@dimen/category_icon_size"
         android:layout_height="@dimen/category_icon_size"
-        android:layout_marginEnd="@dimen/category_icon_gap"
-        android:importantForAccessibility="no"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_films"
-        android:tint="@color/text_tertiary" />
+        android:layout_marginEnd="@dimen/category_icon_gap">
+
+        <ImageView
+            android:id="@+id/categoryIcon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_films"
+            android:tint="@color/text_tertiary" />
+
+        <!-- Compact rail only: parent categories carry a tiny chevron tucked into the icon
+             slot, so it no longer steals width from the label and forces words like
+             "Documentary" to break mid-word. Hidden on non-compact rows. -->
+        <ImageView
+            android:id="@+id/categoryChevron"
+            android:layout_width="12dp"
+            android:layout_height="12dp"
+            android:layout_gravity="bottom|end"
+            android:background="@drawable/bg_category_chevron"
+            android:importantForAccessibility="no"
+            android:padding="2dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_chevron_compact"
+            android:tint="@color/text_secondary"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/categoryLabel"
