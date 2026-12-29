@@ -173,27 +173,69 @@ class PosterGridAdapter(
             }
             itemView.setOnKeyListener { v, keyCode, event ->
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                    val pos = bindingAdapterPosition
+                    val rv = v.parent as? RecyclerView
                     val headerCount = headerItemCountProvider?.invoke() ?: 0
-                    // bindingAdapterPosition is the grid-local position on some RecyclerView
-                    // versions and the ConcatAdapter position on others; accept either.
-                    val onTopGridRow = pos in 0 until spanCount ||
-                        (headerCount > 0 && pos - headerCount in 0 until spanCount)
-                    if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP &&
-                        topRowFocusUpTargetId != View.NO_ID && onTopGridRow
+                    val absolute = rv?.getChildAdapterPosition(v) ?: RecyclerView.NO_POSITION
+                    val gridPos = if (absolute != RecyclerView.NO_POSITION) {
+                        absolute - headerCount
+                    } else {
+                        val fallback = bindingAdapterPosition
+                        if (fallback >= headerCount) fallback - headerCount else fallback
+                    }
+                    if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && rv != null &&
+                        gridPos >= 0 && gridPos < spanCount
                     ) {
-                        val headerTarget = topHeaderFocusProvider?.invoke()
-                        if (headerTarget != null && headerTarget.isShown &&
-                            headerTarget.requestFocus()
-                        ) {
+                        // Top grid row: return to the personal shelf above the grid. When the
+                        // header is scrolled out of the viewport its view holder is recycled,
+                        // so scroll back to the top and focus it on the next layout pass
+                        // instead of skipping straight to the tab button.
+                        if (headerCount > 0) {
+                            val headerTarget = topHeaderFocusProvider?.invoke()
+                            if (headerTarget != null && headerTarget.isShown &&
+                                headerTarget.requestFocus()
+                            ) {
+                                return@setOnKeyListener true
+                            }
+                            rv.scrollToPosition(0)
+                            rv.post {
+                                rv.post {
+                                    topHeaderFocusProvider?.invoke()
+                                        ?.takeIf { it.isShown }
+                                        ?.requestFocus()
+                                }
+                            }
                             return@setOnKeyListener true
                         }
-                        val target = v.rootView.findViewById<View>(topRowFocusUpTargetId)
+                        val target = if (topRowFocusUpTargetId != View.NO_ID) {
+                            v.rootView.findViewById<View>(topRowFocusUpTargetId)
+                        } else null
                         // Only claim the key if focus actually moved. Swallowing it on a
                         // failed requestFocus (target detached, not yet laid out, nothing
                         // focusable inside it) left the press doing nothing at all rather
                         // than falling through to ordinary focus search.
                         if (target != null && target.requestFocus()) return@setOnKeyListener true
+                    } else if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && rv != null &&
+                        gridPos >= spanCount
+                    ) {
+                        // Rows above the viewport are not attached, so default focus search
+                        // stayed on the same visible poster and the grid never scrolled back
+                        // up. Move focus a row at a time and scroll the target row in first.
+                        val targetAbsolute = headerCount + gridPos - spanCount
+                        val lm = rv.layoutManager
+                        val target = lm?.findViewByPosition(targetAbsolute)
+                        if (target != null && target.isShown && target.requestFocus()) {
+                            return@setOnKeyListener true
+                        }
+                        rv.scrollToPosition(targetAbsolute)
+                        rv.post {
+                            rv.post {
+                                rv.layoutManager
+                                    ?.findViewByPosition(targetAbsolute)
+                                    ?.takeIf { it.isShown }
+                                    ?.requestFocus()
+                            }
+                        }
+                        return@setOnKeyListener true
                     } else if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT &&
                         leftFocusTarget != null && isAtLeftEdge(v)
                     ) {

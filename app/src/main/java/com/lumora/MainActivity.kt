@@ -2855,9 +2855,16 @@ class MainActivity : AppCompatActivity() {
         if (showingCatchup && catchupBack()) return
         val content = activeContentList()
         content.scrollToPosition(0)
+        // On Films/Series All view the top of the content is the personal shelf
+        // (Continue Watching / Next Up / Favourites); Back should land there rather than
+        // on the sidebar rail.
+        val hasPersonalShelf = (activeTab == 1 && seriesShelfAdapter.itemCount > 0) ||
+            (activeTab == 2 && filmsShelfAdapter.itemCount > 0)
         // No rail to focus when the sidebar is hidden (collapsed / Downloads-style) - focus
         // the content instead, same as the non-categorized panes below.
-        if (showingCatchup || showingDiscover || showingDownloads || showingSports || binding.categorySidebar.visibility != View.VISIBLE) {
+        if (showingCatchup || showingDiscover || showingDownloads || showingSports ||
+            binding.categorySidebar.visibility != View.VISIBLE || hasPersonalShelf
+        ) {
             focusFirstItemWhenReady(content)
             return
         }
