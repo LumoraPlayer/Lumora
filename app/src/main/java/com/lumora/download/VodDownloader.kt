@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import com.lumora.model.Channel
 import com.lumora.model.MediaType
+import com.lumora.player.effectiveStreamUserAgent
 import com.lumora.R
 
 private val FILENAME_UNSAFE_REGEX = Regex("""[^A-Za-z0-9._-]+""")
@@ -56,11 +57,16 @@ object VodDownloader {
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
 
         // The headers the stream needs - a Referer for a hotlink-protected CDN, the provider's
-        // User-Agent. Without them a scraper-resolved URL that plays fine 403s when downloaded,
-        // because DownloadManager makes its own request with none of the player's context.
-        channel.streamHeaders?.forEach { (name, value) -> request.addRequestHeader(name, value) }
-        channel.streamUserAgent?.takeIf { it.isNotBlank() }
-            ?.let { request.addRequestHeader("User-Agent", it) }
+        // User-Agent (or the player default when none is configured). Without them a
+        // scraper-resolved URL that plays fine 403s when downloaded, because DownloadManager
+        // makes its own request with none of the player's context.
+        val headers = buildMap {
+            channel.streamHeaders?.forEach { (name, value) ->
+                if (!name.equals("User-Agent", ignoreCase = true)) put(name, value)
+            }
+            put("User-Agent", effectiveStreamUserAgent(channel.streamHeaders, channel.streamUserAgent))
+        }
+        headers.forEach { (name, value) -> request.addRequestHeader(name, value) }
 
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val downloadManagerId = downloadManager.enqueue(request)

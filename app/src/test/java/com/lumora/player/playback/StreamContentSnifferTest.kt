@@ -2,6 +2,7 @@
 package com.lumora.player.playback
 
 import androidx.media3.common.MimeTypes
+import com.lumora.player.DEFAULT_STREAM_USER_AGENT
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -171,6 +172,7 @@ class StreamContentSnifferTest {
             )
 
             assertEquals(MimeTypes.VIDEO_MP2T, mime)
+            assertEquals(DEFAULT_STREAM_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
         } finally {
             server.shutdown()
         }

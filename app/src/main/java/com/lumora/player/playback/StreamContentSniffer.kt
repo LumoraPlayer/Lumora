@@ -2,6 +2,7 @@
 package com.lumora.player.playback
 
 import androidx.media3.common.MimeTypes
+import com.lumora.player.effectiveStreamUserAgent
 import java.util.Locale
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -89,10 +90,12 @@ internal object StreamContentSniffer {
             Request.Builder()
                 .url(url)
                 .header("Range", "bytes=0-${PROBE_BYTES - 1}")
+                .header("User-Agent", effectiveStreamUserAgent(headers, userAgent))
                 .apply {
-                    if (!userAgent.isNullOrBlank()) header("User-Agent", userAgent)
                     headers?.forEach { (name, value) ->
-                        if (name.lowercase(Locale.US) !in PROBE_BLOCKED_HEADERS) header(name, value)
+                        if (name.lowercase(Locale.US) !in PROBE_BLOCKED_HEADERS &&
+                            !name.equals("User-Agent", ignoreCase = true)
+                        ) header(name, value)
                     }
                 }
                 .build()

@@ -238,12 +238,9 @@ class PlayerManager(
         // Entry-level UA (KODIPROP stream_headers / EXTVLCOPT) wins over the provider UA:
         // fetchM3uChannels stamps the provider UA via copy(streamUserAgent=...), so the
         // per-entry value lives in `headers["User-Agent"]` instead - prefer it here rather
-        // than fighting the copy.
-        val headerUa = headers?.entries?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-        val effectiveUa = headerUa?.takeIf { it.isNotBlank() } ?: userAgent
-        if (!effectiveUa.isNullOrBlank()) {
-            httpFactory.setUserAgent(effectiveUa)
-        }
+        // than fighting the copy. When neither names one the player default is used, not
+        // OkHttp's own UA: IPTV WAFs 403 the library token on stream paths.
+        httpFactory.setUserAgent(effectiveStreamUserAgent(headers, userAgent))
         // Extra per-stream headers (e.g. a Referer a hotlink-protected CDN requires). Applied to
         // every request the source makes, so playlist and segment fetches both carry them -
         // unless manifestHeaders splits them per request below (phase 2, Kodi semantics).
@@ -689,15 +686,13 @@ class PlayerManager(
                 com.lumora.diagnostics.SessionLog.event("drm", "hosted clearkey: $caveat")
             }
         }
-        val licenseUa = headers?.entries
-            ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-            ?.takeIf { it.isNotBlank() } ?: userAgent
+        val licenseUa = effectiveStreamUserAgent(headers, userAgent)
         val licenseHttpFactory: DataSource.Factory? =
             if (drm?.useHostedLicense == true && dataSourceOverride == null) {
                 // License requests carry the UA but not the content headers - the wrapping's
                 // own headers ride as key-request properties (see ClearKeyDrm).
                 OkHttpDataSource.Factory(BaseApplication.instance.playbackOkHttpClient)
-                    .apply { if (!licenseUa.isNullOrBlank()) setUserAgent(licenseUa) }
+                    .setUserAgent(licenseUa)
             } else {
                 null
             }

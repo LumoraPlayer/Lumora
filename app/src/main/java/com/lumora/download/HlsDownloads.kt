@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.offline.DownloaderFactory
 import com.lumora.model.Channel
+import com.lumora.player.effectiveStreamUserAgent
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -194,8 +195,10 @@ object HlsDownloads {
         val downloadId = channel.downloadId()
         if (downloadId.isBlank()) return
         val headers = buildMap {
-            channel.streamHeaders?.let { putAll(it) }
-            channel.streamUserAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
+            channel.streamHeaders?.forEach { (name, value) ->
+                if (!name.equals("User-Agent", ignoreCase = true)) put(name, value)
+            }
+            put("User-Agent", effectiveStreamUserAgent(channel.streamHeaders, channel.streamUserAgent))
         }
         enqueuedHeaders = headers
         val item = MediaItem.Builder()
