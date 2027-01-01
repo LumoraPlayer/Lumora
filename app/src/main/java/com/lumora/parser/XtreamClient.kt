@@ -7,9 +7,12 @@ import android.util.JsonToken
 import com.lumora.model.Channel
 import com.lumora.model.MediaType
 import com.lumora.model.Provider
+import com.lumora.util.alternateSchemeUrl
 import com.lumora.util.extractYearFromName
+import com.lumora.util.isSchemeMismatchHttpStatus
 import com.lumora.util.normalizeServerUrl
 import com.lumora.util.optStringOrNull
+import com.lumora.util.shouldRetryWithAlternateScheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -136,6 +139,8 @@ class XtreamClient(private val client: OkHttpClient) {
     // into a useless generic "Empty response" message for authenticate(). Stash the real
     // cause here so authenticate() can surface it instead.
     private var lastFetchError: String? = null
+    private var lastFetchException: Throwable? = null
+    private var lastHttpStatus: Int? = null
 
     /**
      * True when the last failed request was the panel's rate limit speaking, not a dead
@@ -167,6 +172,9 @@ class XtreamClient(private val client: OkHttpClient) {
         val port: String? = null,
         val httpsPort: String? = null,
         val serverProtocol: String? = null,
+        /** Server root that actually answered - may differ in scheme (http vs https) from
+         *  what was stored when a panel advertised an https link on a plain HTTP port. */
+        val resolvedServerUrl: String? = null,
         val valid: Boolean = false,
         val expDateSeconds: Long? = null,
         val isTrial: Boolean = false,
@@ -203,11 +211,30 @@ class XtreamClient(private val client: OkHttpClient) {
     /** Authenticate and get server info. */
     suspend fun authenticate(provider: Provider): Result<ServerInfo> = withContext(Dispatchers.IO) {
         try {
-            val url = buildApiUrl(provider, "")
-            Log.d(TAG, "Auth request to ${url.redactedForLog()}")
+            val initialBase = provider.serverUrl?.let { normalizeServerUrl(it) }.orEmpty()
             lastFetchError = null
-            val json = fetchJson(url)
-                ?: return@withContext Result.failure(Exception(lastFetchError ?: "Empty response from server"))
+            var base = initialBase
+            Log.d(TAG, "Auth request to ${buildApiUrl(provider.copy(serverUrl = base), "").redactedForLog()}")
+            var json = fetchJson(buildApiUrl(provider.copy(serverUrl = base), ""))
+            if (json == null && (
+                    shouldRetryWithAlternateScheme(lastFetchException) ||
+                        isSchemeMismatchHttpStatus(lastHttpStatus)
+                    )
+            ) {
+                val alternate = alternateSchemeUrl(base)
+                if (alternate != null) {
+                    Log.i(TAG, "Auth failed on ${if (base.startsWith("https", true)) "https" else "http"}; retrying alternate scheme")
+                    lastFetchError = null
+                    val alternateJson = fetchJson(buildApiUrl(provider.copy(serverUrl = alternate), ""))
+                    if (alternateJson != null) {
+                        json = alternateJson
+                        base = alternate
+                    }
+                }
+            }
+            if (json == null) {
+                return@withContext Result.failure(Exception(lastFetchError ?: "Empty response from server"))
+            }
 
             val userInfo = json.optJSONObject("user_info")
             if (userInfo != null) {
@@ -224,6 +251,7 @@ class XtreamClient(private val client: OkHttpClient) {
                     port = userInfo.optString("port"),
                     httpsPort = userInfo.optString("https_port"),
                     serverProtocol = userInfo.optString("server_protocol"),
+                    resolvedServerUrl = base,
                     valid = auth == "1",
                     expDateSeconds = userInfo.optString("exp_date", "").toLongOrNull(),
                     isTrial = userInfo.optString("is_trial", "0") == "1",
@@ -1039,6 +1067,8 @@ class XtreamClient(private val client: OkHttpClient) {
 
     /** Fetch JSON from URL using OkHttp. Returns null on failure. */
     private fun fetchJson(url: String): JSONObject? {
+        lastFetchException = null
+        lastHttpStatus = null
         return try {
             val request = Request.Builder().url(url)
                 .header("User-Agent", "Lumora/1.0")
@@ -1049,6 +1079,7 @@ class XtreamClient(private val client: OkHttpClient) {
             // stale/expired provider polled every guide refresh) starved the pool into fresh
             // TCP+TLS handshakes - same fix as JellyfinProvider.fetchItems/PlexProvider.getJson.
             client.newCall(request).execute().use { response ->
+                lastHttpStatus = response.code
                 if (!response.isSuccessful) {
                     lastFetchError = "Server returned HTTP ${response.code}"
                     Log.w(TAG, "HTTP ${response.code} for ${url.redactedForLog()}")
@@ -1080,6 +1111,7 @@ class XtreamClient(private val client: OkHttpClient) {
                 }
             }
         } catch (e: Exception) {
+            lastFetchException = e
             lastFetchError = e.message ?: e.javaClass.simpleName
             Log.w(TAG, "Network error fetching ${url.redactedForLog()}: ${e.javaClass.simpleName}")
             null

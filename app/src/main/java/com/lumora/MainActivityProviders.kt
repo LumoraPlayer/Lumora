@@ -28,9 +28,12 @@ import com.lumora.parser.M3uParser
 import com.lumora.parser.XtreamClient
 import com.lumora.parser.liveContainerFor
 import com.lumora.util.CatalogueFingerprint
+import com.lumora.util.alternateSchemeUrl
 import com.lumora.util.duplicateProviderIds
-import com.lumora.util.normalizeServerUrl
 import com.lumora.util.isLocalFileUrl
+import com.lumora.util.isSchemeMismatchHttpStatus
+import com.lumora.util.normalizeServerUrl
+import com.lumora.util.shouldRetryWithAlternateScheme
 import com.lumora.data.remote.RequestPacer
 import com.lumora.data.remote.stalker.StalkerProvider
 import com.lumora.data.remote.stalker.stalkerIdentity
@@ -1865,16 +1868,29 @@ internal suspend fun MainActivity.fetchStalkerChannels(
 ): FetchResult {
     return try {
         val mac = config.userAgent ?: return FetchResult.Failure("no MAC address")
-        val stalkerProvider = Provider(
+        var stalkerProvider = Provider(
             name = config.name, type = ProviderType.M3U,
             serverUrl = config.url?.let { normalizeServerUrl(it) }, userAgent = mac
         )
-        val stalker = StalkerProvider(BaseApplication.instance.okHttpClient, config.stalkerIdentity())
+        var stalker = StalkerProvider(BaseApplication.instance.okHttpClient, config.stalkerIdentity())
         // sourceProviderId ties each item back to this portal config, so the play step
         // can re-auth against the right one to resolve a Stalker VOD create_link.
         fun tag(channels: List<Channel>) = channels.map { it.copy(streamUserAgent = mac, sourceProviderId = config.id) }
 
-        val liveResult = withContext(Dispatchers.IO) { stalker.loadLiveChannels(stalkerProvider) }
+        var liveResult = withContext(Dispatchers.IO) { stalker.loadLiveChannels(stalkerProvider) }
+        if (liveResult.isFailure && shouldRetryWithAlternateScheme(liveResult.exceptionOrNull())) {
+            val alternate = config.url?.let { alternateSchemeUrl(normalizeServerUrl(it)) }
+            if (alternate != null) {
+                val corrected = config.copy(url = alternate)
+                stalkerProvider = stalkerProvider.copy(serverUrl = alternate)
+                stalker = StalkerProvider(BaseApplication.instance.okHttpClient, corrected.stalkerIdentity())
+                val retried = withContext(Dispatchers.IO) { stalker.loadLiveChannels(stalkerProvider) }
+                if (retried.isSuccess) {
+                    IptvProviderStore.upsert(prefs, corrected)
+                    liveResult = retried
+                }
+            }
+        }
         if (liveResult.isFailure) return FetchResult.Failure(liveResult.exceptionOrNull()?.message?.take(60) ?: "error")
         val live = tag(liveResult.getOrThrow()).filter { providerAllowsLive(config) }
         onLive(live)
@@ -1963,6 +1979,7 @@ internal suspend fun MainActivity.fetchM3uChannels(
         // fresh Channel objects, and they used to run on the main thread in the frame right
         // after the download finished (exactly when the import is meant to feel done).
         var playlistEpgUrls: List<String> = emptyList()
+        var resolvedUrlForStore: String? = null
         val channels = withContext(Dispatchers.IO) {
             val live = ArrayList<Channel>()
             var nextFlushAt = System.currentTimeMillis() + M3U_LIVE_FLUSH_MS
@@ -1982,18 +1999,39 @@ internal suspend fun MainActivity.fetchM3uChannels(
                     }
                 }
             }
+            val progress: (Long, Long?, Int) -> Unit = { bytes, total, rows ->
+                onProgress?.invoke("playlist", rows, bytes, total)
+            }
             val parsed = if (isLocalFileUrl(raw)) {
                 parseLocalPlaylist(raw, { bytes, total, rows ->
                     onProgress?.invoke("playlist", rows, bytes, total)
                 }, collectLive)
-            } else M3uParser.parseFromUrl(
-                raw,
-                BaseApplication.instance.okHttpClient,
-                onProgress = { bytes, total, rows ->
-                    onProgress?.invoke("playlist", rows, bytes, total)
-                },
-                onEntry = collectLive
-            )
+            } else {
+                try {
+                    M3uParser.parseFromUrl(raw, BaseApplication.instance.okHttpClient, onProgress = progress, onEntry = collectLive)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val status = e.message
+                        ?.takeIf { it.startsWith("HTTP ") }
+                        ?.removePrefix("HTTP ")
+                        ?.substringBefore(' ')
+                        ?.toIntOrNull()
+                    val alternate = if (shouldRetryWithAlternateScheme(e) || isSchemeMismatchHttpStatus(status)) {
+                        alternateSchemeUrl(raw)
+                    } else null
+                    if (alternate == null) throw e
+                    // Same https-on-a-plain-HTTP-port mistake as Xtream panels: retry the
+                    // other scheme before giving up, and remember the one that worked.
+                    live.clear()
+                    val retried = M3uParser.parseFromUrl(
+                        alternate, BaseApplication.instance.okHttpClient,
+                        onProgress = progress, onEntry = collectLive
+                    )
+                    resolvedUrlForStore = alternate
+                    retried
+                }
+            }
             // Keep the header's EPG links for the load path to register after this provider's
             // catalogue is persisted (so the first guide sync can match its channels).
             playlistEpgUrls = parsed.epgUrls
@@ -2014,6 +2052,9 @@ internal suspend fun MainActivity.fetchM3uChannels(
                     }
                 }
                 .map { it.copy(streamUserAgent = config.userAgent, sourceProviderId = config.id) }
+        }
+        if (resolvedUrlForStore != null) {
+            IptvProviderStore.upsert(prefs, config.copy(url = resolvedUrlForStore))
         }
         FetchResult.Success(channels, playlistEpgUrls)
     } catch (e: CancellationException) {
@@ -2200,7 +2241,7 @@ internal suspend fun MainActivity.fetchXtreamChannels(
     ramCollector: MutableList<Channel>? = null
 ): FetchResult {
     return try {
-        val xtreamProvider = Provider(
+        var xtreamProvider = Provider(
             name = config.name, type = ProviderType.XTREAM,
             serverUrl = config.url?.let { normalizeServerUrl(it) },
             username = config.username, password = config.password
@@ -2208,6 +2249,17 @@ internal suspend fun MainActivity.fetchXtreamChannels(
         val client = XtreamClient(BaseApplication.instance.okHttpClient)
         val authResult = withContext(Dispatchers.IO) { client.authenticate(xtreamProvider) }
         val auth = authResult.getOrElse { return FetchResult.Failure(it.message?.take(60) ?: "auth error") }
+        // The panel may hand out an https link for a port that only speaks plain HTTP (or
+        // vice versa); authenticate() retried the other scheme and tells us which worked.
+        // Persist that so every later call - EPG, detail, playback, next refresh - uses the
+        // working URL instead of failing the handshake again.
+        val resolvedUrl = auth.resolvedServerUrl
+        if (!resolvedUrl.isNullOrBlank() && resolvedUrl != normalizeServerUrl(config.url.orEmpty())) {
+            xtreamProvider = xtreamProvider.copy(serverUrl = resolvedUrl)
+            val corrected = config.copy(url = resolvedUrl)
+            IptvProviderStore.upsert(prefs, corrected)
+            xtreamProviderConfigs = xtreamProviderConfigs + (config.id to corrected)
+        }
         if (!auth.valid) return FetchResult.Failure("auth failed - check server URL and credentials")
         // Live rows have no container_extension, so their suffix comes from what the panel
         // says it serves. Asking a TS-only panel for .m3u8 earns a 405 on every channel;

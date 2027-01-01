@@ -5,8 +5,11 @@ import com.lumora.BaseApplication
 import com.lumora.model.IptvProviderConfig
 import com.lumora.model.MediaServerConfig
 import com.lumora.shares.SmbUrl
+import com.lumora.util.alternateSchemeUrl
 import com.lumora.util.isLocalFileUrl
+import com.lumora.util.isSchemeMismatchHttpStatus
 import com.lumora.util.normalizeServerUrl
+import com.lumora.util.shouldRetryWithAlternateScheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -128,32 +131,49 @@ object ProviderStatusProbe {
             }
             if (url.toHttpUrlOrNull() == null) return@withContext false
 
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", config.userAgent?.takeIf { it.isNotBlank() } ?: "Mozilla/5.0")
-                .header("Accept", "*/*")
-                // Never let the shared HTTP cache answer a reachability check - see statusClient.
-                .header("Cache-Control", "no-store")
-                .apply {
-                    // A big playlist can be megabytes; the status only needs the response,
-                    // not the body, and closing the socket after the headers keeps it cheap.
-                    // Xtream/Stalker probe small API/page URLs where Range would be noise.
-                    if (config.type == "m3u") header("Range", "bytes=0-65535")
-                }
-                .build()
-            try {
-                client.newCall(request).execute().use { response ->
-                    when (config.type) {
-                        "m3u", "xtream" -> response.isSuccessful
-                        else -> response.code < 500
+            fun probeOnce(target: String): ProbeAttempt {
+                val request = Request.Builder()
+                    .url(target)
+                    .header("User-Agent", config.userAgent?.takeIf { it.isNotBlank() } ?: "Mozilla/5.0")
+                    .header("Accept", "*/*")
+                    // Never let the shared HTTP cache answer a reachability check - see statusClient.
+                    .header("Cache-Control", "no-store")
+                    .apply {
+                        // A big playlist can be megabytes; the status only needs the response,
+                        // not the body, and closing the socket after the headers keeps it cheap.
+                        // Xtream/Stalker probe small API/page URLs where Range would be noise.
+                        if (config.type == "m3u") header("Range", "bytes=0-65535")
                     }
+                    .build()
+                return try {
+                    client.newCall(request).execute().use { response ->
+                        val ok = when (config.type) {
+                            "m3u", "xtream" -> response.isSuccessful
+                            else -> response.code < 500
+                        }
+                        ProbeAttempt(ok, response.code, null)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ProbeAttempt(false, null, e)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
             }
+
+            val first = probeOnce(url)
+            if (first.ok) return@withContext true
+            // The stored link may carry https for a plain-HTTP panel port (or the reverse).
+            // Retry the other scheme only when the failure looks like a scheme mismatch.
+            val alternate = alternateSchemeUrl(url)
+            if (alternate != null &&
+                (shouldRetryWithAlternateScheme(first.error) || isSchemeMismatchHttpStatus(first.code))
+            ) {
+                return@withContext probeOnce(alternate).ok
+            }
+            false
         }
+
+    private data class ProbeAttempt(val ok: Boolean, val code: Int?, val error: Throwable?)
 
     /**
      * True when a media server or share answers. Jellyfin/Emby/Silo use the public info

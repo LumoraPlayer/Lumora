@@ -17,6 +17,7 @@ import com.lumora.util.LocalityCatalog
 import com.lumora.util.catalogueTagLabel
 import com.lumora.util.catalogueTagOf
 import com.lumora.util.localityOf
+import com.lumora.util.normalizeServerUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -434,14 +435,24 @@ private fun MainActivity.promptOnboardingCategories(
         val auth = withContext(Dispatchers.IO) {
             runCatching { client.authenticate(provider).getOrNull() }.getOrNull()
         }
+        var workingConfig = config
+        val resolvedUrl = auth?.resolvedServerUrl
+        if (!resolvedUrl.isNullOrBlank() && resolvedUrl != normalizeServerUrl(url)) {
+            workingConfig = config.copy(url = resolvedUrl)
+            IptvProviderStore.upsert(prefs, workingConfig)
+            xtreamProviderConfigs = xtreamProviderConfigs + (config.id to workingConfig)
+        }
+        val resolvedProvider = if (workingConfig.url != config.url) {
+            provider.copy(serverUrl = workingConfig.url)
+        } else provider
         var live: List<Pair<String, String>> = emptyList()
         var vod: List<Pair<String, String>> = emptyList()
         var series: List<Pair<String, String>> = emptyList()
         if (auth?.valid == true) {
             withContext(Dispatchers.IO) {
-                live = runCatching { client.getLiveCategories(provider) }.getOrDefault(emptyList())
-                vod = runCatching { client.getVodCategories(provider) }.getOrDefault(emptyList())
-                series = runCatching { client.getSeriesCategories(provider) }.getOrDefault(emptyList())
+                live = runCatching { client.getLiveCategories(resolvedProvider) }.getOrDefault(emptyList())
+                vod = runCatching { client.getVodCategories(resolvedProvider) }.getOrDefault(emptyList())
+                series = runCatching { client.getSeriesCategories(resolvedProvider) }.getOrDefault(emptyList())
             }
         }
         progress.dismiss()
@@ -469,7 +480,7 @@ private fun MainActivity.promptOnboardingCategories(
             onConfirmed = { chosen ->
                 IptvProviderStore.upsert(
                     prefs,
-                    config.copy(
+                    workingConfig.copy(
                         liveCategoryIds = chosen["live"].orEmpty(),
                         movieCategoryIds = chosen["movie"].orEmpty(),
                         seriesCategoryIds = chosen["series"].orEmpty()

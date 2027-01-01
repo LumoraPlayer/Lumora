@@ -1535,6 +1535,15 @@ internal fun MainActivity.showProviderSettings() {
             )
             val client = XtreamClient(BaseApplication.instance.okHttpClient)
             val auth = withContext(Dispatchers.IO) { client.authenticate(provider) }.getOrNull()
+            // A panel link pasted with the wrong http/https scheme now authenticates on
+            // the alternate scheme; mirror the working URL into the field so Save stores it
+            // and the category lookups below use it too.
+            var lookupProvider = provider
+            val resolvedUrl = auth?.resolvedServerUrl
+            if (!resolvedUrl.isNullOrBlank() && resolvedUrl != normalizeServerUrl(rawUrl)) {
+                lookupProvider = provider.copy(serverUrl = resolvedUrl)
+                if (xtreamUrl.text.toString().trim() != resolvedUrl) xtreamUrl.setText(resolvedUrl)
+            }
             // Category lists are cheap (tens of KB each) - this is the same call the ingest
             // makes before its bulk lists, so nothing here costs more than an import would.
             var liveCats: List<Pair<String, String>>? = null
@@ -1542,9 +1551,9 @@ internal fun MainActivity.showProviderSettings() {
             var seriesCats: List<Pair<String, String>>? = null
             if (auth?.valid == true) {
                 withContext(Dispatchers.IO) {
-                    liveCats = runCatching { client.getLiveCategories(provider) }.getOrDefault(emptyList())
-                    vodCats = runCatching { client.getVodCategories(provider) }.getOrDefault(emptyList())
-                    seriesCats = runCatching { client.getSeriesCategories(provider) }.getOrDefault(emptyList())
+                    liveCats = runCatching { client.getLiveCategories(lookupProvider) }.getOrDefault(emptyList())
+                    vodCats = runCatching { client.getVodCategories(lookupProvider) }.getOrDefault(emptyList())
+                    seriesCats = runCatching { client.getSeriesCategories(lookupProvider) }.getOrDefault(emptyList())
                 }
             }
             xtreamImportRow.isEnabled = true
